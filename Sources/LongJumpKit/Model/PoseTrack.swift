@@ -72,17 +72,6 @@ public struct PoseTrack: Sendable, Equatable {
         return NP.nanMedian(velocity) > 0 ? velocity : velocity.map { -$0 }
     }
 
-    /// |vx| of the slower foot, so a left/right keypoint swap cannot affect it.
-    public func slowestFootSpeed() -> [Double] {
-        let speeds = Side.allCases.map { side -> [Double] in
-            let a = jointXY("\(side.rawValue)_\(Self.footJointsForSpeed[0])")
-            let b = jointXY("\(side.rawValue)_\(Self.footJointsForSpeed[1])")
-            let footX = zip(a, b).map { ($0.x + $1.x) / 2 }
-            return NP.gradient(footX).map { Swift.abs($0) }
-        }
-        return NP.minimum(speeds[0], speeds[1])
-    }
-
     /// 2D speed of the big/small-toe centre of one foot, in bbox heights per second, median
     /// smoothed (`foot_speed_2d_per_s` / `toe_center_speed_2d_per_s`).
     public func toeCenterSpeed2DPerS(_ side: Side, smoothing: Int = 3) -> [Double] {

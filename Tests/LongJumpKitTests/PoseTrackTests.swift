@@ -24,7 +24,6 @@ final class PoseTrackTests: XCTestCase {
                 assertDoublesEqual(t.bottomY, signals["bottom_y"]!.doubles, "\(label) bottom_y")
                 assertDoublesEqual(t.boxHeights, signals["box_heights"]!.doubles, "\(label) box_heights")
                 assertDoublesEqual(t.hipSpeedTowardPit(), signals["hip_speed_toward_pit"]!.doubles, "\(label) hip speed")
-                assertDoublesEqual(t.slowestFootSpeed(), signals["slowest_foot_speed"]!.doubles, "\(label) slowest foot")
                 assertDoublesEqual(t.toeCenterSpeed2DPerS(.left), signals["toe_speed_left"]!.doubles, "\(label) toe left")
                 assertDoublesEqual(t.toeCenterSpeed2DPerS(.right), signals["toe_speed_right"]!.doubles, "\(label) toe right")
             }

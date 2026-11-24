@@ -390,7 +390,6 @@ def track_signals(track) -> dict:
         "bottom_y": track.bottom_y,
         "box_heights": track.box_heights,
         "hip_speed_toward_pit": track.hip_speed_toward_pit(),
-        "slowest_foot_speed": track.slowest_foot_speed(),
         "toe_speed_left": track.toe_center_speed_2d_per_s("left"),
         "toe_speed_right": track.toe_center_speed_2d_per_s("right"),
     }
