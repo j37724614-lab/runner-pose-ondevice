@@ -1,6 +1,6 @@
 # IOSurface Memory Fix Log
 
-此歷史紀錄說明依據 [IOSurface 診斷](../docs/iosurface_memory_diagnosis.md) 所做的程式修改。目標是降低 Instruments 中 `VM: IOSurface Persistent` 暴增的風險，尤其是 full-size video `CVPixelBuffer` 被 stream queue 或 video writer queue 長時間持有的情況。目前實作見[記憶體配置](../docs/memory_layout.md)。
+此歷史紀錄說明依據 [IOSurface 診斷](iosurface_memory_diagnosis.md) 所做的程式修改。目標是降低 Instruments 中 `VM: IOSurface Persistent` 暴增的風險，尤其是 full-size video `CVPixelBuffer` 被 stream queue 或 video writer queue 長時間持有的情況。目前實作見[記憶體配置](../docs/memory_layout.md)。
 
 ## 修改目標
 
@@ -17,7 +17,7 @@
 |---|---|
 | `Sources/RunnerPoseKit/Pipeline/VideoFrameReader.swift` | 新增 `forEachFrame(url:in:_:)`，提供 strict back-pressure 的 sequential frame reader |
 | `Sources/RunnerPoseKit/Pipeline/PosePipeline.swift` | 主分析 loop 改用 `VideoFrameReader.forEachFrame`，不再透過 `AsyncThrowingStream` 讀 frame |
-| `Sources/RunnerPoseKit/RunnerPoseVideoExporter.swift` | HRNet overlay export 與 prescan bbox export 改用 adaptor pixel buffer pool，並在 per-frame render/draw 區段加 `autoreleasepool` |
+| `Sources/RunnerPoseKit/Export/RunnerPoseVideoExporter.swift` | HRNet overlay export 與 prescan bbox export 改用 adaptor pixel buffer pool，並在 per-frame render/draw 區段加 `autoreleasepool` |
 
 ## 1. VideoFrameReader：新增 Pull-Based Reader
 

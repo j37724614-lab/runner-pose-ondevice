@@ -4,10 +4,10 @@ The SimCC fixture is tracked under `simcc/`. Generate real HRNet fixtures on a m
 
 ```bash
 cd runner-pose-ondevice
-python scripts/dump_parity_fixtures.py \
+python scripts/parity/dump_parity_fixtures.py \
   --pipeline-root ../runner-analysis-pipeline \
   --video ../runner-analysis-pipeline/MotionAGFormer/demo/video/IMG_0033.MOV \
-  --cases scripts/parity_cases.example.json \
+  --cases scripts/parity/parity_cases.example.json \
   --out Tests/RunnerPoseKitTests/Fixtures
 ```
 

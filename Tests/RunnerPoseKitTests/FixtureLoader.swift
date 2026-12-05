@@ -58,7 +58,7 @@ enum Fixtures {
 /// Prints a skip note and returns true when there are no fixtures yet.
 func skipIfNoFixtures(_ file: StaticString = #filePath, _ line: UInt = #line) -> Bool {
     if Fixtures.names().isEmpty {
-        print("⏭  no parity fixtures — run scripts/dump_parity_fixtures.py (see Fixtures/README.md)")
+        print("⏭  no parity fixtures — run scripts/parity/dump_parity_fixtures.py (see Fixtures/README.md)")
         return true
     }
     return false

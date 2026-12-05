@@ -3,7 +3,7 @@
 > 本頁記錄 Linux 轉換實驗。後續 large/243 已完成 iPhone 推論與 bundle 同步，Server 數值比對仍待驗收。見[整合計畫 Step 17](integration_guide.md#step-17--3d-與角度正式整合)。
 
 記錄日期：2026-10-04（Linux host，無 Mac/iPhone）
-腳本：`scripts/motionagformer_coreml_spike.py`
+腳本：`scripts/motionagformer/motionagformer_coreml_spike.py`
 產物：`report/motionagformer_coreml/{large_h36m,small_ap3d}/`（`model.mlpackage`、
 `reference_output.npy`、`example_input.npy`、`spike_result.json`）
 
@@ -48,7 +48,7 @@ Core ML 的 MIL 只允許 rank ≤ 5 的 tensor，這個 reshape 直接超標，
 無關、每一層的每一個 attention 模組都會觸發（large 模型共 52 個 Attention/
 CTRAttention 實例，全部中標）。
 
-**修正**（只存在於 `scripts/motionagformer_coreml_spike.py`，**沒有修改
+**修正**（只存在於 `scripts/motionagformer/motionagformer_coreml_spike.py`，**沒有修改
 `runner-analysis-pipeline` 的任何檔案**，現有 Python 推論路徑與已訓練 checkpoint
 完全不受影響）：把同一個 reshape 拆成兩步，避免中途出現 6 維張量——先把
 `(3, num_heads, head_dim)` 合併reshape 成一個 5 維的 `(3*num_heads, head_dim)`，

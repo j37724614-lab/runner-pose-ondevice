@@ -67,7 +67,10 @@ PARITY_CASES = [
 if __name__ == "__main__":
     ok = True
     for hits, total, stride, buf, gap, expected in PARITY_CASES:
-        got = [(r["start_frame"], r["end_frame"]) for r in merge_hit_frames(hits, total, stride, buf, gap)]
+        got = [
+            (r["start_frame"], r["end_frame"])
+            for r in merge_hit_frames(hits, total, stride, buf, gap)
+        ]
         flag = "ok " if got == expected else "FAIL"
         if got != expected:
             ok = False

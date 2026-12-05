@@ -116,7 +116,9 @@ HASHED_RESULTS = {"white_mask", "red_runway_mask"}
 
 def pipeline_root() -> Path:
     root = Path(
-        os.environ.get("RUNNER_ANALYSIS_PIPELINE_ROOT", REPO_ROOT.parent / "runner-analysis-pipeline")
+        os.environ.get(
+            "RUNNER_ANALYSIS_PIPELINE_ROOT", REPO_ROOT.parent / "runner-analysis-pipeline"
+        )
     )
     if not (root / "core" / "longjump" / "analysis.py").is_file():
         sys.exit(f"pipeline checkout not found at {root}; set RUNNER_ANALYSIS_PIPELINE_ROOT")
@@ -207,12 +209,18 @@ class Recorder:
 
     def _encode_array(self, array: np.ndarray):
         if array.ndim == 3 and array.dtype == np.uint8:
-            if self.first_frame is not None and array.shape == self.first_frame.shape and (
-                array is self.first_frame or np.array_equal(array, self.first_frame)
+            if (
+                self.first_frame is not None
+                and array.shape == self.first_frame.shape
+                and (array is self.first_frame or np.array_equal(array, self.first_frame))
             ):
                 return {"$image": "first_frame"}
             raise TypeError("an image other than the first frame reached a recorded call")
-        if array.ndim == 2 and array.size > 4096 and (array.dtype == bool or array.dtype == np.uint8):
+        if (
+            array.ndim == 2
+            and array.size > 4096
+            and (array.dtype == bool or array.dtype == np.uint8)
+        ):
             if array.dtype == np.uint8 and array.max(initial=0) > 1:
                 raise TypeError("a non-binary uint8 image reached a recorded call")
             return {
@@ -227,10 +235,14 @@ class Recorder:
     def _track_prefix(self, track) -> int:
         n = len(track.frames)
         full = self.full_track
-        if full is None or n > len(full.frames) or not (
-            np.array_equal(track.frames, full.frames[:n])
-            and np.array_equal(track.boxes, full.boxes[:n], equal_nan=True)
-            and np.array_equal(track.joints_xy, full.joints_xy[:n], equal_nan=True)
+        if (
+            full is None
+            or n > len(full.frames)
+            or not (
+                np.array_equal(track.frames, full.frames[:n])
+                and np.array_equal(track.boxes, full.boxes[:n], equal_nan=True)
+                and np.array_equal(track.joints_xy, full.joints_xy[:n], equal_nan=True)
+            )
         ):
             raise TypeError("a PoseTrack that is not a prefix of the case's full track")
         return n
@@ -247,7 +259,10 @@ class Recorder:
             bound.apply_defaults()
             if name == "_nearest_contact_in_batch":
                 return recorder._record_batch(fn, qualname, bound)
-            entry = {"fn": qualname, "args": {k: recorder.encode(v) for k, v in bound.arguments.items()}}
+            entry = {
+                "fn": qualname,
+                "args": {k: recorder.encode(v) for k, v in bound.arguments.items()},
+            }
             result = fn(*bound.args, **bound.kwargs)
             if name == "load_pose_track_from_keypoints":
                 recorder.full_track = result
@@ -276,7 +291,10 @@ class Recorder:
         entry = {
             "fn": qualname,
             "args": {
-                "batch": [{"frame": int(f), "box": self.encode(np.asarray(box, float))} for f, _, box in batch],
+                "batch": [
+                    {"frame": int(f), "box": self.encode(np.asarray(box, float))}
+                    for f, _, box in batch
+                ],
                 "sand_y": self.encode(bound.arguments["sand_y"]),
                 "rule": self.encode(bound.arguments["rule"]),
                 "board_on_right": bool(bound.arguments["board_on_right"]),
@@ -323,9 +341,10 @@ def install(recorder_ref: list) -> None:
 
             wrapper = make()
             for module in list(sys.modules.values()):
-                if getattr(module, "__name__", "").startswith("core.longjump") and getattr(
-                    module, name, None
-                ) is original:
+                if (
+                    getattr(module, "__name__", "").startswith("core.longjump")
+                    and getattr(module, name, None) is original
+                ):
                     setattr(module, name, wrapper)
 
 
@@ -358,8 +377,15 @@ def session_cases(pipeline: Path) -> list[dict]:
     missing = [p for p in BACKEND_SESSIONS if not (configs / f"{p}.json").exists()]
     if missing:
         subprocess.run(
-            [sys.executable, "-m", "scripts.eval.rebuild_backend_configs", "--sessions", *missing,
-             "--work", str(CONFIG_WORK)],
+            [
+                sys.executable,
+                "-m",
+                "scripts.eval.rebuild_backend_configs",
+                "--sessions",
+                *missing,
+                "--work",
+                str(CONFIG_WORK),
+            ],
             cwd=pipeline,
             check=True,
         )
@@ -419,13 +445,17 @@ def run_case(case: dict, out_dir: Path, recorder_ref: list) -> dict:
     recorder_ref[0] = Recorder()  # nothing below is recorded
     failed = [w for w in result.get("warnings", []) if w.startswith("sand_mark_failed")]
     if failed:
-        sys.exit(f"{case['name']}: {failed[0]} (the recorder or the segmentation environment broke)")
+        sys.exit(
+            f"{case['name']}: {failed[0]} (the recorder or the segmentation environment broke)"
+        )
 
     full = load_pose_track_from_keypoints(keypoints, camera_index)
     trims = [c for c in recorder.calls if c["fn"].endswith(".find_trim_end")]
     signals = {"full": recorder.encode(track_signals(full))}
     if trims:
-        signals["trimmed"] = recorder.encode(track_signals(full.until(trims[0]["result"]["end_index"])))
+        signals["trimmed"] = recorder.encode(
+            track_signals(full.until(trims[0]["result"]["end_index"]))
+        )
 
     first = None
     if recorder.first_frame is not None:

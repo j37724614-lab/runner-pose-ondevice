@@ -13,4 +13,4 @@
 
 `diagnostics/resource_trace.json` 每 250 ms 記錄分析階段、`phys_footprint`、thermal 和 memory warning。 `diagnostics/runner_pose_frames.csv` 記錄逐幀耗時與記憶體。報告中的 `maxInFlight` 仍為設定與紀錄欄位，主流程採單幀循序處理。
 
-長影片的峰值可用 Instruments 分別量測分析、骨架 overlay、prescan overlay。歷史觀察與修正紀錄見 [IOSurface 診斷](iosurface_memory_diagnosis.md)及 [修正紀錄](../report/iosurface_memory_fix_log.md)。
+長影片的峰值可用 Instruments 分別量測分析、骨架 overlay、prescan overlay。歷史觀察與修正紀錄見 [IOSurface 診斷](../report/iosurface_memory_diagnosis.md)及 [修正紀錄](../report/iosurface_memory_fix_log.md)。

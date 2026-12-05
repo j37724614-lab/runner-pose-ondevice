@@ -51,7 +51,9 @@ CONFIGS = {
 
 def pipeline_root() -> Path:
     root = Path(
-        os.environ.get("RUNNER_ANALYSIS_PIPELINE_ROOT", REPO_ROOT.parent / "runner-analysis-pipeline")
+        os.environ.get(
+            "RUNNER_ANALYSIS_PIPELINE_ROOT", REPO_ROOT.parent / "runner-analysis-pipeline"
+        )
     )
     if not (root / "core" / "longjump" / "sand_mark.py").is_file():
         sys.exit(f"pipeline checkout not found at {root}; set RUNNER_ANALYSIS_PIPELINE_ROOT")
@@ -103,13 +105,19 @@ def load_cases(only: str | None) -> list[dict]:
         landing = ((result.get("events") or {}).get("sand_landing") or {}).get("frame")
         if landing is None:
             continue
-        track = load_pose_track_from_keypoints(folder / "pose" / "keypoints_2d.json", case["camera_index"])
+        track = load_pose_track_from_keypoints(
+            folder / "pose" / "keypoints_2d.json", case["camera_index"]
+        )
         track = track.until(find_trim_end(track).end_index)
         homography = None
         if case["pit"]:
             pit = case["pit"]
             homography = PitHomography(
-                PitCalibration(np.array(pit["image_points"]), np.array(pit["world_points"]), pit["board_offset_m"])
+                PitCalibration(
+                    np.array(pit["image_points"]),
+                    np.array(pit["world_points"]),
+                    pit["board_offset_m"],
+                )
             )
         heights = track.box_heights
         cases.append(
@@ -146,7 +154,9 @@ def mark_record(case: dict, mark) -> dict | None:
         "frames_searched": mark.frames_searched,
     }
     if case["homography"] is not None:
-        record["world_x"] = float(case["homography"].to_world(np.asarray(mark.image_px, float))[0][0])
+        record["world_x"] = float(
+            case["homography"].to_world(np.asarray(mark.image_px, float))[0][0]
+        )
     return record
 
 
@@ -168,7 +178,9 @@ def summarise(name: str, rows: list[dict]) -> dict:
     compared = [r["compare"] for r in rows if "dx_px" in r["compare"]]
     missing = sum(1 for r in rows if r["compare"].get("missing"))
     dx = np.array([c["dx_px"] for c in compared]) if compared else np.array([np.nan])
-    rel = np.array([r["compare"]["dx_px"] / r["body_px"] for r in rows if "dx_px" in r["compare"]] or [np.nan])
+    rel = np.array(
+        [r["compare"]["dx_px"] / r["body_px"] for r in rows if "dx_px" in r["compare"]] or [np.nan]
+    )
     dist = [c["d_distance_cm"] for c in compared if "d_distance_cm" in c]
     return {
         "config": name,
@@ -183,7 +195,8 @@ def summarise(name: str, rows: list[dict]) -> dict:
         "within_5px": int(np.sum(dx <= 5)),
         "sessions_d_distance_cm": dist,
         "seconds_per_frame": float(
-            np.sum([r["seconds"] for r in rows]) / max(1, np.sum([(r["mark"] or {}).get("frames_searched", 0) for r in rows]))
+            np.sum([r["seconds"] for r in rows])
+            / max(1, np.sum([(r["mark"] or {}).get("frames_searched", 0) for r in rows]))
         ),
     }
 
@@ -214,14 +227,19 @@ def main() -> None:
         mark, seconds = find_mark(case, reference_segmenter, SandMarkRule())
         reference[case["name"]] = {"mark": mark_record(case, mark), "seconds": seconds}
     names = args.configs.split(",") if args.configs else list(CONFIGS)
-    report = {"reference": "production RunnerSegmenter (yolo26x-seg TensorRT FP16, 1280, rect)", "configs": {}}
+    report = {
+        "reference": "production RunnerSegmenter (yolo26x-seg TensorRT FP16, 1280, rect)",
+        "configs": {},
+    }
     report["reference_marks"] = reference
     for name in names:
         weights_name, image_size, square = CONFIGS[name]
         weights = args.weights_dir / weights_name
         if weights_name == "yolo26x-seg.pt":
             weights = pipeline / "models" / weights_name
-        segmenter, rule = make_segmenter(Path(weights_name) if not weights.exists() else weights, image_size, square)
+        segmenter, rule = make_segmenter(
+            Path(weights_name) if not weights.exists() else weights, image_size, square
+        )
         segmenter.warm_up()
         try:
             gflops = float(segmenter.model.info(verbose=False)[3])

@@ -28,12 +28,29 @@ from pathlib import Path
 import numpy as np
 
 JOINT_NAMES = [
-    "nose", "left_eye", "right_eye", "left_ear", "right_ear",
-    "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
-    "left_wrist", "right_wrist", "left_hip", "right_hip",
-    "left_knee", "right_knee", "left_ankle", "right_ankle",
-    "left_big_toe", "left_small_toe", "left_heel",
-    "right_big_toe", "right_small_toe", "right_heel",
+    "nose",
+    "left_eye",
+    "right_eye",
+    "left_ear",
+    "right_ear",
+    "left_shoulder",
+    "right_shoulder",
+    "left_elbow",
+    "right_elbow",
+    "left_wrist",
+    "right_wrist",
+    "left_hip",
+    "right_hip",
+    "left_knee",
+    "right_knee",
+    "left_ankle",
+    "right_ankle",
+    "left_big_toe",
+    "left_small_toe",
+    "left_heel",
+    "right_big_toe",
+    "right_small_toe",
+    "right_heel",
 ]
 FOOT_JOINTS = set(range(17, 23))
 
@@ -56,13 +73,20 @@ def bbox_diag(bbox) -> float:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--device", type=Path, required=True)
     ap.add_argument("--truth", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--pck", type=float, default=0.05, help="PCK threshold as fraction of bbox diagonal")
-    ap.add_argument("--exclude-extrapolated", action="store_true",
-                    help="drop frames whose device bbox came from the tracker (isolate detector-cadence effect)")
+    ap.add_argument(
+        "--pck", type=float, default=0.05, help="PCK threshold as fraction of bbox diagonal"
+    )
+    ap.add_argument(
+        "--exclude-extrapolated",
+        action="store_true",
+        help="drop frames whose device bbox came from the tracker (isolate detector-cadence effect)",
+    )
     args = ap.parse_args()
 
     _, dev_frames = load_device(args.device)
@@ -123,11 +147,15 @@ def main() -> None:
     (args.out / "accuracy_summary.json").write_text(json.dumps(summary, indent=2))
 
     print(f"frames compared: {n_frames}")
-    print(f"overall  mean {summary['overall']['mean']:.2f}px  p90 {summary['overall']['p90']:.2f}px"
-          f"  PCK@{args.pck} {summary['pck_overall']:.3f}")
-    print(f"foot     mean {summary['foot_joints']['mean']:.2f}px  p90 {summary['foot_joints']['p90']:.2f}px")
+    print(
+        f"overall  mean {summary['overall']['mean']:.2f}px  p90 {summary['overall']['p90']:.2f}px"
+        f"  PCK@{args.pck} {summary['pck_overall']:.3f}"
+    )
+    print(
+        f"foot     mean {summary['foot_joints']['mean']:.2f}px  p90 {summary['foot_joints']['p90']:.2f}px"
+    )
     print(f"\n{'joint':<16} {'mean':>7} {'p90':>7} {'max':>7} {'pck':>6}")
-    for j, name in enumerate(JOINT_NAMES):
+    for name in JOINT_NAMES:
         s = summary["per_joint"][name]
         print(f"{name:<16} {s['mean']:>7.2f} {s['p90']:>7.2f} {s['max']:>7.2f} {s['pck']:>6.3f}")
     print(f"\nwrote {args.out / 'accuracy_summary.json'}")

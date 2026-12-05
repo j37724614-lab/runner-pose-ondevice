@@ -1,6 +1,6 @@
 # RunnerPoseKit 效能紀錄
 
-Fill from `bench_delta.py` output + `BenchResultStore` export (規劃書 §04 / §06 / §09).
+Fill from `scripts/bench/bench_delta.py` output + `BenchResultStore` export (規劃書 §04 / §06 / §09).
 Format follows `ultralytics/yolo-ios-app` `docs/performance.md`.
 
 ## iPhone 17 Debug 參考

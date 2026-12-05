@@ -584,7 +584,7 @@ Step 16（2D 正式後處理 parity）之前另外補一份真正的原始輸出
 ### Step 5 — MotionAGFormer Core ML 可行性 spike
 
 - [x] **主要 repo：** `runner-pose-ondevice`；reference 來自 `runner-analysis-pipeline`。
-- [x] 使用正式 checkpoint 轉 Core ML，不先建立完整產品包裝（`scripts/motionagformer_coreml_spike.py`，
+- [x] 使用正式 checkpoint 轉 Core ML，不先建立完整產品包裝（`scripts/motionagformer/motionagformer_coreml_spike.py`，
       官方 `MotionAGFormer-large.yaml` + `motionagformer-l-h36m.pth.tr`）。
 - [x] 驗證 81/243 sequence window、dynamic/static shape——**結論：`n_frames` 是建構模型時
       就烘進 graph 的靜態參數（temporal GCN 層用 `num_nodes=n_frames`），不是 runtime

@@ -25,14 +25,28 @@ import numpy as np  # type: ignore
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--pipeline-root", type=Path, required=True,
-                    help="path to a runner-analysis-pipeline checkout")
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--pipeline-root",
+        type=Path,
+        required=True,
+        help="path to a runner-analysis-pipeline checkout",
+    )
     ap.add_argument("--video", type=Path, required=True)
-    ap.add_argument("--device-export", type=Path, required=True,
-                    help="RunnerPoseKit <video>_kpts.json with per-frame bbox")
-    ap.add_argument("--checkpoint", type=Path, default=None,
-                    help="HRNet .pth (defaults to the pipeline's wholebody23 checkpoint)")
+    ap.add_argument(
+        "--device-export",
+        type=Path,
+        required=True,
+        help="RunnerPoseKit <video>_kpts.json with per-frame bbox",
+    )
+    ap.add_argument(
+        "--checkpoint",
+        type=Path,
+        default=None,
+        help="HRNet .pth (defaults to the pipeline's wholebody23 checkpoint)",
+    )
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
 
@@ -43,8 +57,8 @@ def main() -> None:
     import torch  # type: ignore
     from lib.hrnet.lib.config import cfg  # type: ignore
     from lib.hrnet.lib.models import pose_hrnet  # type: ignore
-    from lib.hrnet.lib.utils.utilitys import PreProcess  # type: ignore
     from lib.hrnet.lib.utils.inference import get_final_preds_dark  # type: ignore
+    from lib.hrnet.lib.utils.utilitys import PreProcess  # type: ignore
 
     config_path = demo / "lib/hrnet/experiments/w48_384x288_wholebody23_dark.yaml"
     checkpoint = args.checkpoint or (
@@ -57,7 +71,9 @@ def main() -> None:
     model_cfg.merge_from_file(str(config_path))
     model_cfg.freeze()
     model = pose_hrnet.get_pose_net(model_cfg, is_train=False)
-    model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True), strict=True)
+    model.load_state_dict(
+        torch.load(checkpoint, map_location="cpu", weights_only=True), strict=True
+    )
     model.eval()
 
     export = json.loads(args.device_export.read_text())

@@ -2,7 +2,7 @@ import XCTest
 @testable import RunnerPoseKit
 
 /// S0 `mergeHitFrames` must agree with the Python source of truth
-/// (`scripts/prescan_merge.py` `PARITY_CASES`). Keep both tables identical.
+/// (`scripts/parity/prescan_merge.py` `PARITY_CASES`). Keep both tables identical.
 final class PrescanMergeParityTests: XCTestCase {
 
     struct Case {

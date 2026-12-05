@@ -159,7 +159,7 @@ fi
 
 # ---- YOLO26 detector candidates (S0 + S2, DetectorModel.yolo26{n,s,m,l,x}) --
 # iOS-ready .mlpackage from ultralytics/yolo-ios-app — NOT the same as the
-# ultralytics `.pt` weights used by scripts/make_prescan_reference.py.
+# ultralytics `.pt` weights used by scripts/parity/make_prescan_reference.py.
 for s in "${YOLO_SCALES[@]}"; do
   name="yolo26${s}"
   dst="$MODELS_DIR/yolo/${name}.mlpackage"

@@ -41,6 +41,11 @@ flutter/runner_pose/build/
 flutter/runner_pose/Pods/
 flutter/runner_pose/.symlinks/
 
+# ---- local only: personal notes, run exports, tool scratch ----
+notes/
+.artifact-scratch/
+.ruff_cache/
+
 # ---- os ----
 .DS_Store
 

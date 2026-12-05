@@ -11,8 +11,8 @@
    跑不動屬於預期行為，會記錄下來，不是這支腳本的 bug。
 
 用法：
-    python scripts/motionagformer_coreml_spike.py --variant large_h36m
-    python scripts/motionagformer_coreml_spike.py --variant small_ap3d
+    python scripts/motionagformer/motionagformer_coreml_spike.py --variant large_h36m
+    python scripts/motionagformer/motionagformer_coreml_spike.py --variant small_ap3d
 
 輸出：
     report/motionagformer_coreml/<variant>/model.mlpackage
@@ -35,7 +35,7 @@ import torch
 import yaml
 from torch import nn
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 PIPELINE_REPO = Path(
     os.environ.get("RUNNER_ANALYSIS_PIPELINE_ROOT", REPO_ROOT.parent / "runner-analysis-pipeline")
 )

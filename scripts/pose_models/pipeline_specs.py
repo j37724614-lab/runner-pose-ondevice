@@ -22,7 +22,9 @@ BUNDLED_SPEC_DIR = REPO_ROOT / "Sources" / "RunnerPoseKit" / "Resources" / "Pose
 
 def pipeline_root() -> Path:
     root = Path(
-        os.environ.get("RUNNER_ANALYSIS_PIPELINE_ROOT", REPO_ROOT.parent / "runner-analysis-pipeline")
+        os.environ.get(
+            "RUNNER_ANALYSIS_PIPELINE_ROOT", REPO_ROOT.parent / "runner-analysis-pipeline"
+        )
     )
     if not (root / "core" / "pose_models" / "spec.py").is_file():
         sys.exit(

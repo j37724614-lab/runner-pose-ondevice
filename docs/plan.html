@@ -1028,16 +1028,16 @@ public actor RunnerPoseEngine {
       </p>
 
       <h3>桌面對照腳本</h3>
-      <pre><span class="c"># scripts/make_ground_truth.py</span>
+      <pre><span class="c"># scripts/bench/make_ground_truth.py</span>
 <span class="c"># 讀模組匯出的 per-frame bbox，對同一批影格用桌面 HRNet 產 keypoints</span>
-python scripts/make_ground_truth.py \
+python scripts/bench/make_ground_truth.py \
   <span class="f">--videos</span> testdata/videos \
   <span class="f">--device-bboxes</span> runs/&lt;device&gt;/&lt;video&gt;_bboxes.json \
   <span class="f">--out</span> runs/ground_truth/&lt;video&gt;_kpts.npz
 
-<span class="c"># scripts/compare_accuracy.py</span>
+<span class="c"># scripts/bench/compare_accuracy.py</span>
 <span class="c"># 裝置輸出 vs ground truth → per-joint 誤差表 + PCK + 圖</span>
-python scripts/compare_accuracy.py \
+python scripts/bench/compare_accuracy.py \
   <span class="f">--device</span> runs/&lt;device&gt;/&lt;cu&gt;/&lt;video&gt;_kpts.json \
   <span class="f">--truth</span>  runs/ground_truth/&lt;video&gt;_kpts.npz \
   <span class="f">--bbox-diag</span> auto \

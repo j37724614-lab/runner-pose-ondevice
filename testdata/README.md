@@ -28,6 +28,6 @@ longjump/                   recorded Server cases for LongJumpKit parity (ignore
 }
 ```
 
-The example lists Swift defaults. For Server parity, record the actual backend settings and the parameters used to generate each reference. `scripts/make_prescan_reference.py` currently fixes both buffer and max gap at one second, so its output needs a matching Swift config to compare ranges directly.
+The example lists Swift defaults. For Server parity, record the actual backend settings and the parameters used to generate each reference. `scripts/parity/make_prescan_reference.py` currently fixes both buffer and max gap at one second, so its output needs a matching Swift config to compare ranges directly.
 
 For the jump corpus, see [LongJumpKit validation](../docs/longjump_on_device.md#怎麼驗證).

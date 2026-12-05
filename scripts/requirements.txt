@@ -2,6 +2,6 @@
 # The Swift package has no Python dependency; this is only for scripts/.
 numpy>=1.24
 opencv-python>=4.8
-ultralytics>=8.4.21      # yolo26 support; used by make_prescan_reference.py
-# make_ground_truth.py additionally needs a working runner-analysis-pipeline
+ultralytics>=8.4.21      # yolo26 support; used by parity/make_prescan_reference.py
+# bench/make_ground_truth.py additionally needs a working runner-analysis-pipeline
 # checkout (torch, its HRNet) — pass --pipeline-root.

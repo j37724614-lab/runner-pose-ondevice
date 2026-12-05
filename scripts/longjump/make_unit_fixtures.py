@@ -130,8 +130,26 @@ def numerics(rng: np.random.Generator) -> dict:
     # Python's round() on a float vs numpy's round on np.float64 (round(np.float64(x), n) uses
     # numpy's algorithm: multiply, round half to even, divide).
     values = [
-        0.5, 1.5, 2.5, -0.5, -1.5, 2.675, 1.005, 0.125, 0.375, 1234.5678, -3.14159, 1e-7,
-        0.0449999, 0.045, 0.055, 2.0000005, 13.95, 6.025, 9.995, -2.675,
+        0.5,
+        1.5,
+        2.5,
+        -0.5,
+        -1.5,
+        2.675,
+        1.005,
+        0.125,
+        0.375,
+        1234.5678,
+        -3.14159,
+        1e-7,
+        0.0449999,
+        0.045,
+        0.055,
+        2.0000005,
+        13.95,
+        6.025,
+        9.995,
+        -2.675,
     ]
     values += list(rng.normal(0, 5, size=40))
     rounding = [
@@ -194,15 +212,38 @@ def opencv(rng: np.random.Generator) -> dict:
     every = np.stack([b, g, r], axis=-1).astype(np.uint8).reshape(4096, 4096, 3)
     hsv_every = cv2.cvtColor(every, cv2.COLOR_BGR2HSV)
     samples = rng.integers(0, 256, size=(1, 3000, 3), dtype=np.uint8)
-    samples[0, :20] = [[0, 0, 0], [255, 255, 255], [0, 0, 255], [0, 255, 0], [255, 0, 0],
-                       [128, 128, 128], [0, 255, 255], [255, 0, 255], [255, 255, 0], [1, 2, 3],
-                       [10, 10, 200], [200, 10, 10], [10, 200, 10], [90, 60, 30], [30, 60, 90],
-                       [254, 255, 255], [0, 0, 1], [1, 0, 0], [0, 1, 0], [77, 77, 78]]
+    samples[0, :20] = [
+        [0, 0, 0],
+        [255, 255, 255],
+        [0, 0, 255],
+        [0, 255, 0],
+        [255, 0, 0],
+        [128, 128, 128],
+        [0, 255, 255],
+        [255, 0, 255],
+        [255, 255, 0],
+        [1, 2, 3],
+        [10, 10, 200],
+        [200, 10, 10],
+        [10, 200, 10],
+        [90, 60, 30],
+        [30, 60, 90],
+        [254, 255, 255],
+        [0, 0, 1],
+        [1, 0, 0],
+        [0, 1, 0],
+        [77, 77, 78],
+    ]
     hsv_samples = cv2.cvtColor(samples, cv2.COLOR_BGR2HSV)
 
     morph = []
-    for height, width, density, blobs in ((12, 17, 0.5, 0), (30, 40, 0.3, 3), (25, 25, 0.1, 5),
-                                          (40, 31, 0.6, 2), (9, 50, 0.45, 1)):
+    for height, width, density, blobs in (
+        (12, 17, 0.5, 0),
+        (30, 40, 0.3, 3),
+        (25, 25, 0.1, 5),
+        (40, 31, 0.6, 2),
+        (9, 50, 0.45, 1),
+    ):
         mask = random_mask(rng, height, width, density, blobs)
         mask[0, :] = 1  # touches the border: checks the default border handling
         morph.append(
@@ -210,16 +251,24 @@ def opencv(rng: np.random.Generator) -> dict:
                 "width": width,
                 "height": height,
                 "input": mask_runs(mask),
-                "open3": mask_runs(cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))),
-                "close5": mask_runs(cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))),
+                "open3": mask_runs(
+                    cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+                ),
+                "close5": mask_runs(
+                    cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+                ),
                 "dilate13": mask_runs(cv2.dilate(mask, np.ones((13, 13), np.uint8))),
                 "erode3": mask_runs(cv2.erode(mask, np.ones((3, 3), np.uint8))),
             }
         )
 
     components = []
-    for height, width, density, blobs in ((20, 30, 0.35, 2), (40, 40, 0.15, 6), (16, 64, 0.5, 0),
-                                          (33, 21, 0.05, 8)):
+    for height, width, density, blobs in (
+        (20, 30, 0.35, 2),
+        (40, 40, 0.15, 6),
+        (16, 64, 0.5, 0),
+        (33, 21, 0.05, 8),
+    ):
         mask = random_mask(rng, height, width, density, blobs)
         count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask)
         components.append(
@@ -235,8 +284,13 @@ def opencv(rng: np.random.Generator) -> dict:
         )
 
     distance = []
-    for height, width, density, blobs in ((15, 20, 0.85, 0), (40, 50, 0.97, 0), (30, 30, 0.995, 0),
-                                          (1, 30, 0.8, 0), (25, 3, 0.9, 0)):
+    for height, width, density, _blobs in (
+        (15, 20, 0.85, 0),
+        (40, 50, 0.97, 0),
+        (30, 30, 0.995, 0),
+        (1, 30, 0.8, 0),
+        (25, 3, 0.9, 0),
+    ):
         mask = (rng.random((height, width)) < density).astype(np.uint8)
         dist = cv2.distanceTransform(mask, cv2.DIST_L2, 5)
         distance.append(
@@ -245,7 +299,12 @@ def opencv(rng: np.random.Generator) -> dict:
     # all non-zero: no zero pixel anywhere
     full = np.ones((6, 7), np.uint8)
     distance.append(
-        {"width": 7, "height": 6, "input": mask_runs(full), "output": cv2.distanceTransform(full, cv2.DIST_L2, 5)}
+        {
+            "width": 7,
+            "height": 6,
+            "input": mask_runs(full),
+            "output": cv2.distanceTransform(full, cv2.DIST_L2, 5),
+        }
     )
 
     lines = []
@@ -253,17 +312,29 @@ def opencv(rng: np.random.Generator) -> dict:
         ys = np.arange(count, dtype=np.float32) + rng.integers(0, 500)
         xs = (0.3 * ys + rng.normal(0, 1.5, size=count) + rng.integers(0, 900)).round()
         if count > 10:
-            xs[rng.choice(count, size=count // 8, replace=False)] += rng.normal(0, 25, size=count // 8).round()
+            xs[rng.choice(count, size=count // 8, replace=False)] += rng.normal(
+                0, 25, size=count // 8
+            ).round()
         points = np.column_stack([xs, ys]).astype(np.float32)
         lines.append(
             {"points": points, "output": cv2.fitLine(points, cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()}
         )
     vertical = np.column_stack([np.full(9, 100.0), np.arange(9) + 40.0]).astype(np.float32)
-    lines.append({"points": vertical, "output": cv2.fitLine(vertical, cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()})
+    lines.append(
+        {"points": vertical, "output": cv2.fitLine(vertical, cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()}
+    )
 
     homographies = []
-    base_image = np.array([[466.0, 620.0], [1117.3, 620.8], [1217.9, 700.1], [83.1, 695.7],
-                           [900.3, 620.5], [850.2, 698.7]])
+    base_image = np.array(
+        [
+            [466.0, 620.0],
+            [1117.3, 620.8],
+            [1217.9, 700.1],
+            [83.1, 695.7],
+            [900.3, 620.5],
+            [850.2, 698.7],
+        ]
+    )
     base_world = np.array([[0.0, 0.0], [9.3, 0.0], [9.3, 5.2], [0.0, 5.2], [6.2, 0.0], [6.2, 5.2]])
     for count in (4, 5, 6):
         for noise in (0.0, 0.8, 3.0):
@@ -272,9 +343,9 @@ def opencv(rng: np.random.Generator) -> dict:
             matrix, _ = cv2.findHomography(image_points, world_points, 0)
             probe = np.column_stack([rng.uniform(0, 1920, 12), rng.uniform(400, 1080, 12)])
             world = cv2.perspectiveTransform(probe.reshape(-1, 1, 2), matrix).reshape(-1, 2)
-            back = cv2.perspectiveTransform(
-                world.reshape(-1, 1, 2), np.linalg.inv(matrix)
-            ).reshape(-1, 2)
+            back = cv2.perspectiveTransform(world.reshape(-1, 1, 2), np.linalg.inv(matrix)).reshape(
+                -1, 2
+            )
             homographies.append(
                 {
                     "image_points": image_points,

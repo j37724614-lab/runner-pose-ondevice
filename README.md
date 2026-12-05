@@ -46,12 +46,18 @@ scripts/longjump/swift_linux.sh test -c release -Xswiftc -enable-testing
 
 | 路徑 | 內容 |
 |---|---|
+| `Sources/RunnerPoseKit/` | 根層只放對外 API：`RunnerPoseEngine`、`RunnerPose`、`Config`、`RunnerPoseError` |
 | `Sources/RunnerPoseKit/Pipeline/` | 共用的影片讀取、偵測、追蹤與逐幀分析 |
 | `Sources/RunnerPoseKit/PoseModel/` | 模型描述、選擇和共用介面。各模型的載入與解碼集中在 `HRNet/` 或 `SimCC/` |
-| `Sources/RunnerAnalysisKit/`、`Sources/LongJumpKit/` | Local 流程與結果契約、純 Swift 跳遠分析 |
+| `Sources/RunnerPoseKit/Export/`、`Bench/`、`Diagnostics/` | 骨架影片輸出、benchmark 量測、除錯與 dummy 推論 |
+| `Sources/RunnerAnalysisKit/` | Local 流程：`Pipeline/` 2D→3D→速度與步態、`Contracts/` 結果契約、`Export/` 結果包、`Diagnostics/` 資源取樣 |
+| `Sources/LongJumpKit/` | 純 Swift 跳遠分析，依事件、起跳板、距離、沙痕等分資料夾 |
 | `BenchApp/`、`flutter/runner_pose/` | 實機量測工具、Flutter 與 iOS 接線 |
 | `Tests/`、`testdata/` | 測試與可分享的小型 fixture 放 `Tests/`，大型影片和重播資料放 `testdata/` |
+| `scripts/` | Linux／Mac 工具，依用途分資料夾，索引見 [scripts/README.md](scripts/README.md) |
 | `models/`、`runs/` | 本機模型快取與測試匯出，Git 忽略。建置前把所選模型放進套件的 `Resources/` |
-| `docs/`、`report/` | 架構與操作說明放 `docs/`，量測和實作紀錄放 `report/` |
+| `docs/`、`report/` | 架構與操作說明放 `docs/`，量測、診斷和實作紀錄放 `report/` |
+| `design/` | App icon 等設計素材 |
+| `notes/` | 個人筆記，只留在本機，Git 忽略 |
 
 新程式放在負責該行為的套件內，沿用既有資料契約和模型介面。工具路徑以 repo 為基準。相鄰的 Server pipeline checkout 若放在其他位置，可用 `RUNNER_ANALYSIS_PIPELINE_ROOT` 指定。
