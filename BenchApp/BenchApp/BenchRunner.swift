@@ -66,6 +66,7 @@ final class BenchRunner: ObservableObject {
     func config() -> Config {
         var c = Config()
         c.detectorModel = detector
+        c.poseModelID = PoseModelCatalog.bundledLocalModelID
         c.computeUnits = computeUnit.mlValue
         c.detectorCadence = detectorCadence
         c.maxInFlight = maxInFlight
@@ -271,7 +272,7 @@ final class BenchRunner: ObservableObject {
         guard !isExportingVideo, let video = lastVideoURL, !lastPoses.isEmpty else { return }
         isExportingVideo = true
         exportProgress = 0
-        exportStatusText = "Starting HRNet export"
+        exportStatusText = "Starting pose overlay export"
         exportedVideoURL = nil
         errorText = nil
 

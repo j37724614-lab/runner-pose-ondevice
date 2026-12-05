@@ -673,11 +673,12 @@ public struct Analysis2DResult: Sendable, Equatable {
     public var diagnosticsJSON: Data?
     /// Per-frame timing, thermal state and memory footprint diagnostics.
     public var perFrameDiagnosticsCSV: Data?
-    /// Temporary HRNet-rendered video. The result store takes a copy into the
+    /// Temporary pose overlay video. The result store takes a copy into the
     /// bundle; the engine removes this temporary file after finalization.
     public var overlayVideoURL: URL?
-    /// Model files that produced these poses (detector + HRNet).
+    /// Model files that produced these poses (detector and pose estimator).
     public var models: [AnalysisModelDescriptor]
+    public var legIdentityDPEnabled: Bool
 
     public init(
         frames: [Pose2DFrame],
@@ -685,7 +686,8 @@ public struct Analysis2DResult: Sendable, Equatable {
         diagnosticsJSON: Data? = nil,
         perFrameDiagnosticsCSV: Data? = nil,
         overlayVideoURL: URL? = nil,
-        models: [AnalysisModelDescriptor] = []
+        models: [AnalysisModelDescriptor] = [],
+        legIdentityDPEnabled: Bool = true
     ) {
         self.frames = frames
         self.durationSeconds = durationSeconds
@@ -693,6 +695,7 @@ public struct Analysis2DResult: Sendable, Equatable {
         self.perFrameDiagnosticsCSV = perFrameDiagnosticsCSV
         self.overlayVideoURL = overlayVideoURL
         self.models = models
+        self.legIdentityDPEnabled = legIdentityDPEnabled
     }
 }
 

@@ -1,5 +1,7 @@
 # IOSurface Memory Diagnosis
 
+> 歷史診斷紀錄。循序 reader 與 writer adaptor pool 已實作。現行資料流與量測方式見[記憶體配置](memory_layout.md)。
+
 此文件整理目前 Runner Pose on-device pipeline 的處理流程，以及 Instruments 看到 `VM: IOSurface Persistent = 3.65 GiB / # Persistent = 563` 時，最可能造成大量影像記憶體壅塞的原因。
 
 ## 觀察重點

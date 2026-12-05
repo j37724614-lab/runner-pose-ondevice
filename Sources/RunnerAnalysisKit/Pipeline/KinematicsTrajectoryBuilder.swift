@@ -77,7 +77,7 @@ struct CameraGeometry {
     var startMid: AnalysisPoint?
     var direction: AnalysisPoint?
     var metersPerPixel: Double?
-    var homography: Homography?
+    private var homography: Homography?
     var homographyStartX: Double?
 
     init(calibration: AnalysisCalibration?, laneWidthM: Double) throws {

@@ -8,43 +8,52 @@ import UIKit
 
 /// Public entry point (規劃書 §03 對外 API).
 ///
-/// `actor` → one detector + one HRNet instance, ANE access serialised.
+/// `actor` → one detector + one pose estimator, ANE access serialised.
 /// `BenchApp` and the `runner_pose` Flutter plugin both consume `poses(for:)`.
 public actor RunnerPoseEngine {
     public private(set) var config: Config
     private var detector: PersonDetector
-    private var hrnet: HRNetRunner
+    private var modelSpec: PoseModelSpec
+    private var poseEstimator: any PoseEstimator
     private var cropWarp: CropWarp
-    private var decoder: HeatmapDecoder
+    private var decoder: any KeypointDecoder
     private var lastReport: BenchReport?
     private var lastPerFrameRows: [PerFrameRow] = []
 
     public init(config: Config = Config()) async throws {
-        config.progressHandler?(.init(stage: .initializing, message: "Initializing detector and HRNet"))
+        config.progressHandler?(.init(stage: .initializing, message: "Initializing detector and 2D pose model"))
+        let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
         self.config = config
         self.detector = try DetectorFactory.make(config)
-        self.hrnet = try HRNetRunner(config: config)
-        self.cropWarp = try CropWarp(config: config)
-        self.decoder = HeatmapDecoder(config: config)
+        self.modelSpec = spec
+        self.poseEstimator = try PoseModelCatalog.makeEstimator(for: spec, config: config)
+        self.cropWarp = try CropWarp(spec: spec, config: config)
+        self.decoder = try PoseModelCatalog.decoder(for: spec, config: config)
     }
 
     /// Rebuild for a new detector / compute unit without recreating the actor.
     /// Used by the BenchApp picker between runs.
     public func reconfigure(_ config: Config) async throws {
-        config.progressHandler?(.init(stage: .initializing, message: "Reconfiguring detector and HRNet"))
+        config.progressHandler?(.init(stage: .initializing, message: "Reconfiguring detector and 2D pose model"))
+        let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
+        let detector = try DetectorFactory.make(config)
+        let estimator = try PoseModelCatalog.makeEstimator(for: spec, config: config)
+        let warp = try CropWarp(spec: spec, config: config)
+        let decoder = try PoseModelCatalog.decoder(for: spec, config: config)
         self.config = config
-        self.detector = try DetectorFactory.make(config)
-        self.hrnet = try HRNetRunner(config: config)
-        self.cropWarp = try CropWarp(config: config)
-        self.decoder = HeatmapDecoder(config: config)
+        self.detector = detector
+        self.modelSpec = spec
+        self.poseEstimator = estimator
+        self.cropWarp = warp
+        self.decoder = decoder
     }
 
     /// Load weights and JIT the graphs so the first real frame is not an outlier.
     public func warmUp() async {
         config.progressHandler?(.init(stage: .warmingUp, message: "Warming up detector"))
         await detector.warmUp()
-        config.progressHandler?(.init(stage: .warmingUp, message: "Warming up HRNet"))
-        await hrnet.warmUp()
+        config.progressHandler?(.init(stage: .warmingUp, message: "Warming up \(modelSpec.id)"))
+        await poseEstimator.warmUp()
     }
 
     /// Stream per-frame poses for `video`. Only frames inside the prescan valid ranges
@@ -86,6 +95,7 @@ public actor RunnerPoseEngine {
     ) async throws {
         var conditions = conditions
         conditions.detectorModel = config.detectorModel.rawValue
+        conditions.poseModelID = modelSpec.id
         conditions.detectorCadence = config.detectorCadence
         conditions.computeUnits = String(describing: config.computeUnits)
         conditions.maxInFlight = config.maxInFlight
@@ -93,7 +103,7 @@ public actor RunnerPoseEngine {
         var runConfig = config
         runConfig.regionOfInterest = regionOfInterest
         let pipeline = PosePipeline(
-            config: runConfig, detector: detector, hrnet: hrnet,
+            config: runConfig, detector: detector, modelSpec: modelSpec, poseEstimator: poseEstimator,
             cropWarp: cropWarp, decoder: decoder
         )
         let out = try await pipeline.run(url: video, conditions: conditions, onPose: onPose)
@@ -103,13 +113,17 @@ public actor RunnerPoseEngine {
     }
 
     /// Bundled model resources `config` loads, resolved exactly as the detector
-    /// and HRNet resolve them. `visionHuman` has no model file.
+    /// and the pose estimator resolve them. `visionHuman` has no model file.
     public static func modelResources(for config: Config) throws -> [(name: String, url: URL)] {
         var names: [String] = []
         if let detector = config.detectorModel.mlpackageName {
             names.append(detector)
         }
-        names.append(HRNetRunner.resourceName)
+        let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
+        guard let coreml = spec.coreml else {
+            throw PoseModelSpecError.notRunnableOnDevice(spec.id)
+        }
+        names.append(coreml.resourceName)
         return try names.map { ($0, try ModelResources.locate($0).url) }
     }
 

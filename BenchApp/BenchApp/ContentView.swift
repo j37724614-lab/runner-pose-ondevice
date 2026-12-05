@@ -21,7 +21,7 @@ struct ContentView: View {
                     Section { Text(e).font(.caption).foregroundStyle(.red) }
                 }
             }
-            .navigationTitle("HRNet Bench")
+            .navigationTitle("Runner Pose Bench")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Results (\(runner.history.count))") { showResults = true }
@@ -159,7 +159,7 @@ struct ContentView: View {
                     runner.exportOverlayVideo()
                 } label: {
                     Label(
-                        runner.isExportingVideo ? "Exporting HRNet overlay video..." : "Export HRNet overlay video",
+                        runner.isExportingVideo ? "Exporting pose overlay video..." : "Export pose overlay video",
                         systemImage: "square.and.arrow.up.on.square"
                     )
                 }
@@ -173,8 +173,8 @@ struct ContentView: View {
                 }
 
                 if let url = runner.exportedVideoURL {
-                    ShareLink(item: url, preview: SharePreview("HRNet pose overlay video")) {
-                        Label("Share HRNet overlay video", systemImage: "square.and.arrow.up")
+                    ShareLink(item: url, preview: SharePreview("Pose overlay video")) {
+                        Label("Share pose overlay video", systemImage: "square.and.arrow.up")
                     }
                 }
             }
@@ -202,6 +202,7 @@ struct ResultCard: View {
             row("prescan", String(format: "%.2f s · kept %.0f%%",
                                   report.totals.prescanSeconds, report.totals.prescanKeptRatio * 100))
             row("detect frames", "\(report.totals.detectionFrames) fresh / \(report.totals.extrapolatedFrames) extrapolated")
+            row("2D model", report.conditions.resolvedPoseModelID)
             row("model load", String(format: "%.2f s", report.totals.modelLoadSeconds))
             row("peak memory", String(format: "%.0f MB", report.memory.peakMB))
             row("thermal", report.thermal.map(\.state).joined(separator: " → "))
@@ -217,9 +218,9 @@ struct ResultCard: View {
                 }
             }
 
-            ForEach(["prescan", "decode", "detect", "warp", "hrnet", "postproc"], id: \.self) { key in
-                if let s = report.stages[key] {
-                    row("\(key) ms", String(format: "μ%.1f  p50 %.1f  p90 %.1f  max %.1f",
+            ForEach(StageTimer.Stage.allCases, id: \.self) { stage in
+                if let s = report.stages[stage.rawValue] {
+                    row("\(stage.displayName) ms", String(format: "μ%.1f  p50 %.1f  p90 %.1f  max %.1f",
                                             s.mean, s.p50, s.p90, s.max))
                 }
             }

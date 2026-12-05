@@ -11,12 +11,12 @@ import Foundation
 struct PosePipeline {
     let config: Config
     let detector: PersonDetector
-    let hrnet: HRNetRunner
+    let modelSpec: PoseModelSpec
+    let poseEstimator: any PoseEstimator
     let cropWarp: CropWarp
-    let decoder: HeatmapDecoder
+    let decoder: any KeypointDecoder
 
     struct Output {
-        var poses: [RunnerPose]
         var report: BenchReport
         var perFrame: [PerFrameRow]
     }
@@ -49,8 +49,9 @@ struct PosePipeline {
         )
         var tracker = BBoxTracker()
         var poseCropTracker = PoseCropBoxTracker()
-        var poses: [RunnerPose] = []
         var rows: [PerFrameRow] = []
+        var emittedPoseCount = 0
+        var validPoseCount = 0
         var detectionFrames = 0
         var extrapolatedFrames = 0
         var skippedByGate = 0
@@ -61,7 +62,8 @@ struct PosePipeline {
         var startCandidateBuffer: [(projection: Double, emission: Emission)] = []
 
         func emit(_ emission: Emission) {
-            poses.append(emission.pose)
+            emittedPoseCount += 1
+            if emission.pose.valid { validPoseCount += 1 }
             onPose(emission.pose)
             rows.append(emission.row)
         }
@@ -118,7 +120,7 @@ struct PosePipeline {
         try await VideoFrameReader.forEachFrame(url: url, in: prescanResult.ranges) { frame in
             try Task.checkCancellation()
             guard !trackEnded else { return }
-            if poses.isEmpty || poses.count % 30 == 0 {
+            if emittedPoseCount == 0 || emittedPoseCount % 30 == 0 {
                 config.progressHandler?(.init(
                     stage: .processing,
                     currentFrame: frame.frameIndex,
@@ -127,7 +129,7 @@ struct PosePipeline {
                 ))
             }
 
-            var detectMs = 0.0, warpMs = 0.0, hrnetMs = 0.0, postMs = 0.0
+            var detectMs = 0.0, warpMs = 0.0, postMs = 0.0
             let frameSize = frame.frameSize
 
             // S2 — detect (cadence) or extrapolate, then gate.
@@ -175,7 +177,7 @@ struct PosePipeline {
                                       bbox: nil, joints: [], valid: false, bboxExtrapolated: extrapolated)
                 let invalidRow = row(
                     frame, valid: false, extrapolated: extrapolated,
-                    detectMs: detectMs, warpMs: 0, hrnetMs: 0, postMs: 0, thermal: thermal
+                    detectMs: detectMs, warpMs: 0, poseInferenceMs: 0, postMs: 0, thermal: thermal
                 )
                 if crossedStart { emit((pose, invalidRow)) }
                 return
@@ -184,13 +186,15 @@ struct PosePipeline {
             // S3 — crop & warp
             // Keep the raw detector box for output/ROI/kinematics. HRNet gets a
             // temporally stabilized crop so a one-frame tight detection does not crop limbs.
-            let poseCropBox = poseCropTracker.cropBox(
-                for: box,
-                frame: frame.frameIndex,
-                frameSize: frameSize,
-                centerAlpha: config.poseCropCenterAlpha,
-                shrinkRetention: config.poseCropShrinkRetention
-            )
+            let poseCropBox = modelSpec.output.kind == .simcc
+                ? box
+                : poseCropTracker.cropBox(
+                    for: box,
+                    frame: frame.frameIndex,
+                    frameSize: frameSize,
+                    centerAlpha: config.poseCropCenterAlpha,
+                    shrinkRetention: config.poseCropShrinkRetention
+                )
             DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp begin")
             let w0 = DispatchTime.now().uptimeNanoseconds
             let warp = try cropWarp.makeCrop(from: frame.pixelBuffer, box: poseCropBox,
@@ -198,30 +202,31 @@ struct PosePipeline {
             warpMs = ms(since: w0)
             DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp end ms=\(Int(warpMs))")
 
-            // S4 — HRNet
-            DebugLog.mark("Pipeline: frame \(frame.frameIndex) hrnet begin")
-            let h0 = DispatchTime.now().uptimeNanoseconds
-            let heat = try hrnet.predict(crop: warp.crop)
-            hrnetMs = ms(since: h0)
-            DebugLog.mark("Pipeline: frame \(frame.frameIndex) hrnet end ms=\(Int(hrnetMs))")
+            // S4 — Pose inference
+            DebugLog.mark("Pipeline: frame \(frame.frameIndex) \(modelSpec.id) begin")
+            let poseStarted = DispatchTime.now().uptimeNanoseconds
+            let prediction = try poseEstimator.predictOutput(crop: warp.crop)
+            let poseInferenceMs = ms(since: poseStarted)
+            DebugLog.mark("Pipeline: frame \(frame.frameIndex) \(modelSpec.id) end ms=\(Int(poseInferenceMs))")
 
-            // S5 — DarkPose decode + inverse affine
+            // S5 — Decode into source pixels, then reorder to WholeBody23.
             DebugLog.mark("Pipeline: frame \(frame.frameIndex) postproc begin")
             let p0 = DispatchTime.now().uptimeNanoseconds
-            let joints = decoder.decode(heatmap: heat, center: warp.info.center, scale: warp.info.scale)
+            let native = try decoder.decode(prediction, center: warp.info.center, scale: warp.info.scale)
+            let joints = CanonicalJoints.map(native, spec: modelSpec)
             postMs = ms(since: p0)
             DebugLog.mark("Pipeline: frame \(frame.frameIndex) postproc end ms=\(Int(postMs))")
 
             timer.record(.detect, ms: detectMs)
             timer.record(.warp, ms: warpMs)
-            timer.record(.hrnet, ms: hrnetMs)
+            timer.record(.poseInference, ms: poseInferenceMs)
             timer.record(.postproc, ms: postMs)
 
             let pose = RunnerPose(frameIndex: frame.frameIndex, timestamp: frame.timestamp,
                                   bbox: box, joints: joints, valid: true, bboxExtrapolated: extrapolated)
             let validRow = row(
                 frame, valid: true, extrapolated: extrapolated,
-                detectMs: detectMs, warpMs: warpMs, hrnetMs: hrnetMs, postMs: postMs,
+                detectMs: detectMs, warpMs: warpMs, poseInferenceMs: poseInferenceMs, postMs: postMs,
                 thermal: thermal
             )
             consume((pose, validRow), projection: config.regionOfInterest?.projection(box))
@@ -233,8 +238,8 @@ struct PosePipeline {
 
         // ---- assemble report ----
         let wall = Date().timeIntervalSince(wall0)
-        let processed = poses.filter(\.valid).count
-        DebugLog.mark("Pipeline: end poses=\(poses.count) valid=\(processed) wall=\(String(format: "%.2f", wall))s")
+        let processed = validPoseCount
+        DebugLog.mark("Pipeline: end poses=\(emittedPoseCount) valid=\(processed) wall=\(String(format: "%.2f", wall))s")
         config.progressHandler?(.init(
             stage: .finished,
             currentFrame: prescanResult.totalFrames,
@@ -270,8 +275,8 @@ struct PosePipeline {
                 framesSkippedByGate: skippedByGate,
                 validRangeFrames: prescanResult.ranges.reduce(0) { $0 + $1.numFrames },
                 totalVideoFrames: prescanResult.totalFrames,
-                effectiveFPS: wall > 0 ? Double(poses.count) / wall : 0,
-                modelLoadSeconds: hrnet.loadSeconds,
+                effectiveFPS: wall > 0 ? Double(emittedPoseCount) / wall : 0,
+                modelLoadSeconds: poseEstimator.loadSeconds,
                 prescanSeconds: prescanResult.elapsed,
                 prescanKeptRatio: prescanResult.keptRatio,
                 detectionFrames: detectionFrames,
@@ -291,13 +296,13 @@ struct PosePipeline {
             ),
             perFrameCSVName: nil
         )
-        return Output(poses: poses, report: report, perFrame: rows)
+        return Output(report: report, perFrame: rows)
     }
 
     // MARK: - small timing helpers
 
     private func row(_ f: DecodedFrame, valid: Bool, extrapolated: Bool,
-                     detectMs: Double, warpMs: Double, hrnetMs: Double, postMs: Double,
+                     detectMs: Double, warpMs: Double, poseInferenceMs: Double, postMs: Double,
                      thermal: ThermalSampler) -> PerFrameRow {
         PerFrameRow(
             frameIndex: f.frameIndex,
@@ -307,7 +312,7 @@ struct PosePipeline {
             decodeMs: 0, // S1 timing is folded into the stream; TODO(mac): expose per-frame decode
             detectMs: detectMs,
             warpMs: warpMs,
-            hrnetMs: hrnetMs,
+            hrnetMs: poseInferenceMs,
             postprocMs: postMs,
             thermalState: ThermalSampler.name(ProcessInfo.processInfo.thermalState),
             footprintMB: MemorySampler.footprintMB() ?? 0

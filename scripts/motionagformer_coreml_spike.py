@@ -19,11 +19,13 @@
     report/motionagformer_coreml/<variant>/reference_output.npy
     report/motionagformer_coreml/<variant>/spike_result.json
 """
+
 from __future__ import annotations
 
 import argparse
 import inspect
 import json
+import os
 import sys
 import traceback
 from pathlib import Path
@@ -33,7 +35,10 @@ import torch
 import yaml
 from torch import nn
 
-PIPELINE_REPO = Path("/home/jeter/runner-analysis-pipeline")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PIPELINE_REPO = Path(
+    os.environ.get("RUNNER_ANALYSIS_PIPELINE_ROOT", REPO_ROOT.parent / "runner-analysis-pipeline")
+)
 MOTIONAGFORMER_ROOT = PIPELINE_REPO / "MotionAGFormer"
 for path in (str(PIPELINE_REPO), str(MOTIONAGFORMER_ROOT)):
     if path not in sys.path:
@@ -41,7 +46,6 @@ for path in (str(PIPELINE_REPO), str(MOTIONAGFORMER_ROOT)):
 
 from model.MotionAGFormer import MotionAGFormer  # noqa: E402
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_ROOT = REPO_ROOT / "report" / "motionagformer_coreml"
 
 VARIANTS = {
@@ -82,9 +86,7 @@ def _load_model(variant: dict) -> MotionAGFormer:
     # for a single-host export, and on a CUDA-visible host it silently replicates
     # onto the GPU even without an explicit .cuda() call - so we load straight
     # into the unwrapped module and keep everything on CPU.
-    state_dict = {
-        key.removeprefix("module."): value for key, value in checkpoint["model"].items()
-    }
+    state_dict = {key.removeprefix("module."): value for key, value in checkpoint["model"].items()}
     model.load_state_dict(state_dict, strict=True)
     model.eval()
     return model
@@ -155,7 +157,7 @@ def _rank5_attention_forward(self, x):
     inference path (and its already-trained checkpoint, which this reuses
     unmodified) is completely unaffected.
     """
-    B, T, J, C = x.shape
+    B, T, J, _ = x.shape
     # CTRAttention projects to `inter_channel * 3` instead of `dim_in * 3`;
     # derive head_dim from the actual qkv output width so both classes share
     # this one function.

@@ -1,8 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// Builds a temporally stable HRNet crop without changing the detector box that
-/// is persisted in `RunnerPose` and consumed by downstream kinematics.
+/// Stabilizes the HRNet crop and keeps the detector box used in `RunnerPose` and kinematics.
 ///
 /// A fresh detector box can become too tight for a single motion-blurred frame.
 /// The centre follows the current detection with an EMA while width and height

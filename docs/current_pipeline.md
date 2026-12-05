@@ -1,5 +1,7 @@
 # Runner Pose On-Device Pipeline — Data Flow
 
+> 本頁 S3–S5 的 HRNet 圖例保留作基準。含 Mix B 的 Local 建置會用 288×384 RGB、SimCC 解碼及 Halpe26 → WholeBody23 映射。模型比較與實機驗收方式見 [Mix B 指南](../scripts/pose_models/README.md#正式伺服器-mix-b)。
+
 ## 概覽
 
 ```
@@ -7,7 +9,7 @@
     │
     ▼ S0  Prescan          ← YOLO 抽樣，找有跑者的幀範圍
     │
-    ▼ S1  VideoFrameReader ← 只讀 prescan 有效幀，其餘 seek 跳過
+    ▼ S1  VideoFrameReader ← 循序解碼，只送出 prescan 範圍內的幀
     │
     ▼ S2  PersonDetector   ← 每幀跑 YOLO（cadence=1 預設）
     │
@@ -15,7 +17,9 @@
     │
     ▼ S4  HRNetRunner      ← Core ML 推論 → heatmap
     │
-    ▼ S5  HeatmapDecoder   ← DarkPose decode → joint 像素座標
+    ▼ S5  HeatmapDecoder   ← fast argmax / DarkPose → joint 像素座標
+    │
+    ▼ Local pose3d         ← MotionAGFormer → 3D 骨架與角度（模型可用時）
     │
     ▼ S6  Kinematics       ← bbox ground point 穩定化 → homography → speed
     │
@@ -38,10 +42,10 @@
 
 | 參數 | 預設值 | 說明 |
 |---|---|---|
-| `prescanStride` | 8 | 每隔幾幀抽一幀送進 YOLO |
-| `prescanBufferSec` | 1.0 s | 有效範圍前後各加的緩衝秒數 |
+| `prescanStride` | 15 | 每隔幾幀抽一幀送進 YOLO |
+| `prescanBufferSec` | 0.5 s | 有效範圍前後各加的緩衝秒數，尾端另加 stride - 1 幀 |
 | `prescanMaxGapSec` | 1.0 s | 兩段 hit 之間允許的最大間隔（自動合併） |
-| `detectorConf` | 0.25 | YOLO 信心度門檻 |
+| `detectorConf` | 0.45 | S0／S2 共用信心度門檻 |
 | `minBoxHeight` | 40 px | bbox 高度最小值（源像素） |
 
 **流程：**
@@ -63,11 +67,9 @@
 
 ## S1：VideoFrameReader（幀解碼）
 
-**目的：** 只解碼 prescan 有效幀，無效段直接 seek 跳過，節省解碼時間。
+**實作：** `VideoFrameReader.forEachFrame(url:in:_:)` 用 range cursor 在讀取後篩選 source frame。處理完當前幀才讀下一幀。空 ranges 會放行全片，AVAssetReader 目前仍循序解碼整條 track。
 
-**實作：** `VideoFrameReader.frames(url:in:[FrameRange])`
-
-**輸出：** `AsyncStream<DecodedFrame>`
+每次交給下游一筆 `DecodedFrame`。
 ```swift
 struct DecodedFrame {
     var pixelBuffer: CVPixelBuffer  // BGRA，IOSurface-backed
@@ -97,13 +99,14 @@ let isDetectFrame = frame.frameIndex % config.detectorCadence == 0
 **`pickRunner` 篩選條件（兩者皆需滿足）：**
 1. `confidence >= detectorConf`（0.45）
 2. `box.height >= minBoxHeight`（40 px）
+3. 設定 ROI 時，bbox 底部中心需通過跑道區域檢查。
 
 **`pickRunner` 主跑者選擇策略：**
 - 有 `tracker.lastBox` 時，先選 IoU 最大的候選框。
 - 若最大 IoU `>= trackerMinIoU`（0.05），視為同一位跑者並採用該 bbox。
 - 若 IoU 太低，改選中心點距離上一個 bbox 最近的候選框。
 - 若最近候選框距離仍超過 `trackerMaxCenterDistanceRatio`（0.25）× 畫面對角線，回傳 `nil`，避免 track 跳到背景人物。
-- 沒有 `tracker.lastBox` 時，維持原本策略：選高度最大的合格 bbox 作為初始主跑者。
+- 沒有 `tracker.lastBox` 時，預設選高度最大的合格 bbox。使用起終點 ROI 時，起跑前優先選接近起點的跑者，連續三幀往終點前進才確認起跑，最多回補五幀。
 
 **gate-skip：** YOLO 無結果或不過篩選 → `tracker.reset()` → 發出 `RunnerPose(valid:false, bbox:nil, joints:[])`
 
@@ -115,11 +118,11 @@ let isDetectFrame = frame.frameIndex % config.detectorCadence == 0
 
 **目的：** 將全幀 + bbox 變換為 HRNet 所需的 288×384 輸入圖。
 
-**實作：** `CropWarp.makeCrop(from:box:frameSize:)`
+**實作：** 用 `PoseCropBoxTracker` 平滑裁切框，再呼叫 `CropWarp.makeCrop(from:box:frameSize:)`。輸出 bbox 與後續速度量測保留原始偵測框。
 
 **流程：**
 ```
-boxToCenterScale(box, frameWidth, frameHeight)
+boxToCenterScale(box, inputWidth=288, inputHeight=384)
     → center（bbox 中心）
     → scale（bbox 尺寸 / 200，再 ×1.25 加 25% 邊距）
 
@@ -130,7 +133,7 @@ vImageAffineWarp_ARGB8888(src, dst, forward)
     → 288×384 BGRA pixel buffer
 ```
 
-> **注意（⚠️ 已知 quirk）：** `boxToCenterScale` 的 `aspectRatio` 計算使用 `frameHeight/frameWidth`（源幀比例），而非 HRNet 輸入比例 288/384。這是上游 Python pipeline 的原始行為，已原樣移植。
+裁切比例依 HRNet 輸入的寬高比 288/384 計算。仿射座標方向仍需比對 OpenCV fixtures。
 
 **輸出：** `(crop: CVPixelBuffer, info: WarpInfo)`
 - `crop`：288×384 BGRA，送入 HRNet
@@ -160,7 +163,8 @@ vImageAffineWarp_ARGB8888(src, dst, forward)
 
 **流程：**
 ```
-DarkPose sub-pixel decode（或 fastHeatmapDecode argmax + 局部精化）
+fastHeatmapDecode（預設）：argmax + quarter-pixel refinement
+可選 DarkPose：Gaussian blur + log + Taylor refinement
     → heatmap 空間關節座標（72×96 內）
 → affineTransform(inverse:true)
     → 源幀像素座標
@@ -191,6 +195,10 @@ struct RunnerPose {
 ```
 
 ---
+
+## Local 3D 與角度
+
+Flutter iOS Local 有模型時會在 2D 後載入 MotionAGFormer large/243。將 WholeBody23 整理成 H36M17，以固定 243-frame 輸入推論並保留原始影格識別，輸出 `pose/keypoints_3d.json` 與 `angles.json`。模型缺失時，manifest 將 3D 標為 skipped。
 
 ## S6：速度量測
 
@@ -225,7 +233,7 @@ summary 同步填入 `detected_steps`、`average_cadence_spm` 與 `average_step_
 | 欄位 | 內容 |
 |---|---|
 | `wallClockSeconds` | 總耗時 |
-| `effectiveFPS` | poses.count / wall |
+| `effectiveFPS` | 輸出幀數 / wall |
 | `framesProcessed` | valid:true 幀數 |
 | `framesSkippedByGate` | gate-skip 幀數 |
 | `prescanKeptRatio` | prescan 保留比例 |
@@ -257,7 +265,7 @@ poses[] → validFrames = Set(poses.map { $0.frameIndex })
   frameIndex ∈ validFrames → 疊骨架 → 寫入（outputTime 順序累加）
   frameIndex ∉ validFrames → 丟棄
 
-輸出：只含 prescan 有效幀，長度 = validFrames.count / fps 秒
+輸出：依 pose 記錄的 frame index 選取，可能包含沒有骨架的 gate-skip 幀
 ```
 
 > **為何要重新讀？** Pipeline 處理完每幀後立即釋放 pixel buffer，`RunnerPose` 只保留座標。重讀磁碟換取記憶體效率（1-2 幀 vs 整片 ~3GB）。
@@ -279,7 +287,7 @@ poses[] → validFrames = Set(poses.map { $0.frameIndex })
 
 | 問題 | 原因 | 建議方向 |
 |---|---|---|
-| 部分幀無 bbox（cadence=1 下） | YOLO 信心度 < 0.25 或 bbox 高度 < 40px | 調低 `detectorConf` / `minBoxHeight`；換更大模型（yolo26s/m） |
+| 部分幀無 bbox（cadence=1 下） | 偵測未通過 confidence、bbox 高度、ROI 或主跑者選擇 | 用同影片對比 L／X 的漏檢與誤檢，記錄 threshold、cadence 及效能 |
 | overlay bbox 有時包不住完整跑者 | YOLO 生出力未加邊距；HRNet crop 有 25% padding 但 bbox 繪製無 | 繪製時將 bbox 擴大 25% |
-| cadence > 1 時 YOLO 漏偵測後產生 gap | Tracker reset 後外插資料清空，需等下一個偵測幀 | 已改 cadence=1 消除；或改用 Kalman filter |
+| cadence > 1 時 YOLO 漏偵測後產生 gap | Tracker reset 後外插資料清空，需等下一個偵測幀 | 預設 cadence=1 每幀偵測，單幀仍可能漏檢 |
 | Gait temporal identity 尚未回寫到 MotionAGFormer 輸入 | 目前 gait 在 3D 之後執行 | 進行 Server golden parity 時調整 stage 順序並重算 3D/angles |

@@ -80,7 +80,7 @@ final class OutputSchemaTests: XCTestCase {
             "modelLoadSeconds":0,"prescanSeconds":0,"prescanKeptRatio":1,
             "detectionFrames":10,"extrapolatedFrames":0
           },
-          "stages":{},
+          "stages":{"hrnet":{"count":10,"mean":6,"p50":5,"p90":8,"max":9,"min":4}},
           "memory":{"peakMB":100,"samplesMB":[100],"receivedMemoryWarning":false},
           "thermal":[{"atSeconds":0,"state":"nominal"}]
         }
@@ -88,9 +88,15 @@ final class OutputSchemaTests: XCTestCase {
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let report = try decoder.decode(BenchReport.self, from: json)
+        var report = try decoder.decode(BenchReport.self, from: json)
         XCTAssertNil(report.power)
         XCTAssertEqual(report.conditions.deviceModel, "iPhone")
+        XCTAssertEqual(report.conditions.resolvedPoseModelID, PoseModelCatalog.defaultModelID)
+        XCTAssertEqual(report.stages[StageTimer.Stage.poseInference.rawValue]?.mean, 6)
+        report.conditions.poseModelID = PoseModelCatalog.serverModelID
+        let reloaded = try decoder.decode(BenchReport.self, from: report.jsonData())
+        XCTAssertEqual(reloaded.conditions.resolvedPoseModelID, PoseModelCatalog.serverModelID)
+        XCTAssertEqual(reloaded.stages["hrnet"]?.mean, 6)
     }
 }
 

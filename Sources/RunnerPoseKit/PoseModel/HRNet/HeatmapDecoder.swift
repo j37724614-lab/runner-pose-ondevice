@@ -12,8 +12,17 @@ import simd
 /// This is the **naive baseline** (plain Swift loops) — correctness first. The vDSP /
 /// Metal rewrite is a P2 optimisation (規劃書 §04 後處理), gated on this matching
 /// PyTorch to sub-pixel first.
-struct HeatmapDecoder {
+struct HeatmapDecoder: KeypointDecoder {
     let config: Config
+
+    func decode(_ output: PoseModelOutput, center: SIMD2<Double>, scale: SIMD2<Double>) throws -> [NativeKeypoint] {
+        guard case .heatmap(let heatmap) = output else {
+            throw KeypointDecoderError.wrongOutputKind(expected: .heatmap)
+        }
+        return decode(heatmap: heatmap, center: center, scale: scale).map {
+            NativeKeypoint(x: $0.x, y: $0.y, score: $0.score)
+        }
+    }
 
     /// heatmap: raw model output, shape [1, 23, H=96, W=72], row-major.
     /// center / scale: from `Geometry.boxToCenterScale` for this frame.
@@ -26,6 +35,26 @@ struct HeatmapDecoder {
         let J = JointName.count
         let H = config.heatmapHeight
         let W = config.heatmapWidth
+
+        if config.fastHeatmapDecode {
+            let inv = Geometry.affineTransform(
+                center: center,
+                scale: scale,
+                outputSize: SIMD2(Double(W), Double(H)),
+                inverse: true
+            )
+
+            let peaks = Self.fastPeaks(heatmap, joints: J, height: H, width: W)
+            return (0..<J).map { joint in
+                let p = inv.apply(peaks.coords[joint])
+                return Joint(
+                    name: JointName(rawValue: joint)!,
+                    x: p.x,
+                    y: p.y,
+                    score: peaks.maxVals[joint]
+                )
+            }
+        }
 
         let planes = Self.toPlanes(heatmap, joints: J, height: H, width: W)
 
@@ -44,20 +73,6 @@ struct HeatmapDecoder {
             // preds[:,0] = idx % W ; preds[:,1] = floor(idx / W)
             coords[j] = SIMD2(Double(bestIdx % W), Double(bestIdx / W))
             if best <= 0 { coords[j] = .zero } // pred_mask in get_max_preds
-        }
-
-        if config.fastHeatmapDecode {
-            let inv = Geometry.affineTransform(
-                center: center,
-                scale: scale,
-                outputSize: SIMD2(Double(W), Double(H)),
-                inverse: true
-            )
-
-            return (0..<J).map { j in
-                let p = inv.apply(Self.refineQuarterPixel(planes, joint: j, coord: coords[j], height: H, width: W))
-                return Joint(name: JointName(rawValue: j)!, x: p.x, y: p.y, score: maxVals[j])
-            }
         }
 
         // ---- DarkPose: blur (preserve peak) -> clip -> log -> Taylor refine ----
@@ -86,26 +101,148 @@ struct HeatmapDecoder {
         }
     }
 
-    private static func refineQuarterPixel(
-        _ planes: [Double],
-        joint: Int,
-        coord: SIMD2<Double>,
+    /// Fast argmax/refinement reads Core ML's reusable output backing in place.
+    /// The former implementation first allocated and converted J*H*W values to
+    /// Double for every frame (~1.2 MiB at 23x96x72), although the fast path only
+    /// needs each peak and four neighbours.
+    static func fastPeaks(
+        _ heatmap: MLMultiArray,
+        joints J: Int,
         height H: Int,
         width W: Int
-    ) -> SIMD2<Double> {
-        let px = Int(coord.x)
-        let py = Int(coord.y)
-        guard px > 0, px < W - 1, py > 0, py < H - 1 else { return coord }
+    ) -> (coords: [SIMD2<Double>], maxVals: [Double]) {
+        let strides = heatmap.strides.map(\.intValue)
+        guard strides.count >= 4 else {
+            return fastPeaksBySubscript(heatmap, joints: J, height: H, width: W)
+        }
 
-        let base = joint * H * W
-        func v(_ x: Int, _ y: Int) -> Double { planes[base + y * W + x] }
-        let dx = v(px + 1, py) - v(px - 1, py)
-        let dy = v(px, py + 1) - v(px, py - 1)
+        switch heatmap.dataType {
+        case .float16:
+            let pointer = heatmap.dataPointer.bindMemory(to: Float16.self, capacity: heatmap.count)
+            return fastPeaks(
+                from: pointer,
+                strides: strides,
+                joints: J,
+                height: H,
+                width: W
+            ) { Double(Float($0)) }
+        case .float32:
+            let pointer = heatmap.dataPointer.bindMemory(to: Float.self, capacity: heatmap.count)
+            return fastPeaks(
+                from: pointer,
+                strides: strides,
+                joints: J,
+                height: H,
+                width: W
+            ) { Double($0) }
+        case .double:
+            let pointer = heatmap.dataPointer.bindMemory(to: Double.self, capacity: heatmap.count)
+            return fastPeaks(
+                from: pointer,
+                strides: strides,
+                joints: J,
+                height: H,
+                width: W
+            ) { $0 }
+        default:
+            return fastPeaksBySubscript(heatmap, joints: J, height: H, width: W)
+        }
+    }
 
-        return SIMD2(
-            coord.x + (dx == 0 ? 0 : (dx > 0 ? 0.25 : -0.25)),
-            coord.y + (dy == 0 ? 0 : (dy > 0 ? 0.25 : -0.25))
-        )
+    private static func fastPeaks<T>(
+        from pointer: UnsafePointer<T>,
+        strides: [Int],
+        joints J: Int,
+        height H: Int,
+        width W: Int,
+        value: (T) -> Double
+    ) -> (coords: [SIMD2<Double>], maxVals: [Double]) {
+        let jointStride = strides[1]
+        let yStride = strides[2]
+        let xStride = strides[3]
+        var coords = [SIMD2<Double>](repeating: .zero, count: J)
+        var maxVals = [Double](repeating: 0, count: J)
+
+        @inline(__always)
+        func sample(_ jointOffset: Int, _ x: Int, _ y: Int) -> Double {
+            value(pointer[jointOffset + y * yStride + x * xStride])
+        }
+
+        for joint in 0..<J {
+            let jointOffset = joint * jointStride
+            var best = -Double.greatestFiniteMagnitude
+            var bestX = 0
+            var bestY = 0
+            for y in 0..<H {
+                for x in 0..<W {
+                    let candidate = sample(jointOffset, x, y)
+                    if candidate > best {
+                        best = candidate
+                        bestX = x
+                        bestY = y
+                    }
+                }
+            }
+
+            maxVals[joint] = max(best, 0)
+            guard best > 0 else { continue }
+            var x = Double(bestX)
+            var y = Double(bestY)
+            if bestX > 0, bestX < W - 1, bestY > 0, bestY < H - 1 {
+                let dx = sample(jointOffset, bestX + 1, bestY)
+                    - sample(jointOffset, bestX - 1, bestY)
+                let dy = sample(jointOffset, bestX, bestY + 1)
+                    - sample(jointOffset, bestX, bestY - 1)
+                x += dx == 0 ? 0 : (dx > 0 ? 0.25 : -0.25)
+                y += dy == 0 ? 0 : (dy > 0 ? 0.25 : -0.25)
+            }
+            coords[joint] = SIMD2(x, y)
+        }
+        return (coords, maxVals)
+    }
+
+    private static func fastPeaksBySubscript(
+        _ heatmap: MLMultiArray,
+        joints J: Int,
+        height H: Int,
+        width W: Int
+    ) -> (coords: [SIMD2<Double>], maxVals: [Double]) {
+        var coords = [SIMD2<Double>](repeating: .zero, count: J)
+        var maxVals = [Double](repeating: 0, count: J)
+        func value(_ joint: Int, _ x: Int, _ y: Int) -> Double {
+            heatmap[
+                [
+                    NSNumber(value: 0),
+                    NSNumber(value: joint),
+                    NSNumber(value: y),
+                    NSNumber(value: x),
+                ]
+            ].doubleValue
+        }
+        for joint in 0..<J {
+            var best = -Double.greatestFiniteMagnitude
+            var bestX = 0
+            var bestY = 0
+            for y in 0..<H {
+                for x in 0..<W where value(joint, x, y) > best {
+                    best = value(joint, x, y)
+                    bestX = x
+                    bestY = y
+                }
+            }
+            maxVals[joint] = max(best, 0)
+            guard best > 0 else { continue }
+            var x = Double(bestX)
+            var y = Double(bestY)
+            if bestX > 0, bestX < W - 1, bestY > 0, bestY < H - 1 {
+                let dx = value(joint, bestX + 1, bestY) - value(joint, bestX - 1, bestY)
+                let dy = value(joint, bestX, bestY + 1) - value(joint, bestX, bestY - 1)
+                x += dx == 0 ? 0 : (dx > 0 ? 0.25 : -0.25)
+                y += dy == 0 ? 0 : (dy > 0 ? 0.25 : -0.25)
+            }
+            coords[joint] = SIMD2(x, y)
+        }
+        return (coords, maxVals)
     }
 
     // MARK: - ports

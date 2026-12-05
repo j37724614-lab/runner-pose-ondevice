@@ -48,7 +48,7 @@ public struct ServerAlignedGaitProcessor: AnalysisGaitProcessing {
                 }
                 .sorted { $0.sourceFrame < $1.sourceFrame }
             guard input.count >= 5 else { continue }
-            let corrected = Self.correctLegIdentity(input)
+            let corrected = Self.correctLegIdentity(input, swapEnabled: pose2D.legIdentityDPEnabled)
             identity.append(contentsOf: corrected.identity)
             let fps = camera.video.fps > 0 ? camera.video.fps : 60
             let geometry = try CameraGeometry(
@@ -147,7 +147,7 @@ private extension ServerAlignedGaitProcessor {
         var confidence: Double
     }
 
-    static func correctLegIdentity(_ frames: [Pose2DFrame]) -> CorrectedFrames {
+    static func correctLegIdentity(_ frames: [Pose2DFrame], swapEnabled: Bool) -> CorrectedFrames {
         var corrected: [Pose2DFrame] = []
         var identity: [AnalysisLegIdentityFrame] = []
         corrected.reserveCapacity(frames.count)
@@ -157,8 +157,8 @@ private extension ServerAlignedGaitProcessor {
         for frame in frames {
             var output = frame
             var swapped = false
-            var confidence = 0.5
-            if output.joints.count >= AnalysisCoordinateSystem.wholeBody23JointOrder.count,
+            var confidence = swapEnabled ? 0.5 : 1.0
+            if swapEnabled, output.joints.count >= AnalysisCoordinateSystem.wholeBody23JointOrder.count,
                let previous = reference {
                 let noSwap = legCost(current: output.joints, reference: previous, swapped: false)
                 let swap = legCost(current: output.joints, reference: previous, swapped: true)

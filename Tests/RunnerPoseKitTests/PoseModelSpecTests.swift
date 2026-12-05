@@ -1,3 +1,5 @@
+import CoreML
+import CoreVideo
 import XCTest
 @testable import RunnerPoseKit
 
@@ -34,6 +36,41 @@ final class PoseModelSpecTests: XCTestCase {
         XCTAssertEqual(JointName.canonicalNames.count, JointName.count)
         XCTAssertEqual(JointName.leftHeel.canonicalName, "left_heel")
         XCTAssertEqual(JointName.rightHeel.canonicalName, "right_heel")
+    }
+
+    func testServerMixBUsesHalpeFootOrderAndDisablesLegSwaps() throws {
+        let spec = try PoseModelCatalog.runnableSpec(named: "halpe26_mixb")
+        XCTAssertEqual(spec.id, PoseModelCatalog.serverModelID)
+        XCTAssertEqual(spec.input.width, 288)
+        XCTAssertEqual(spec.input.height, 384)
+        XCTAssertEqual(spec.output.simcc?.splitRatio, 2)
+        XCTAssertEqual(Array(spec.canonicalIndices.suffix(6)), [20, 22, 24, 21, 23, 25])
+        XCTAssertNoThrow(try spec.require(JointName.allCases, for: "WholeBody23 output"))
+        XCTAssertFalse(spec.legIdentityDPEnabled)
+    }
+
+    func testBundledMixBModelRunsAndDecodesOnApplePlatforms() throws {
+        let spec = try PoseModelCatalog.runnableSpec(named: PoseModelCatalog.serverModelID)
+        let resource = try XCTUnwrap(spec.coreml?.resourceName)
+        try XCTSkipUnless(ModelResources.exists(resource), "Stage the Mix B Core ML model before running this test.")
+        let estimator = try CoreMLSimCCPoseEstimator(spec: spec, computeUnits: .cpuOnly)
+        var buffer: CVPixelBuffer?
+        XCTAssertEqual(
+            CVPixelBufferCreate(nil, spec.input.width, spec.input.height, kCVPixelFormatType_32BGRA, nil, &buffer),
+            kCVReturnSuccess
+        )
+        let crop = try XCTUnwrap(buffer)
+        CVPixelBufferLockBaseAddress(crop, [])
+        CVPixelBufferGetBaseAddress(crop)?.initializeMemory(
+            as: UInt8.self, repeating: 0, count: CVPixelBufferGetDataSize(crop)
+        )
+        CVPixelBufferUnlockBaseAddress(crop, [])
+        let output = try estimator.predictOutput(crop: crop)
+        let decoder = try SimCCKeypointDecoder(spec: spec)
+        let native = try decoder.decode(output, center: SIMD2(144, 192), scale: SIMD2(1.44, 1.92))
+        let joints = CanonicalJoints.map(native, spec: spec)
+        XCTAssertEqual(joints.count, 23)
+        XCTAssertTrue(joints.allSatisfy { $0.x.isFinite && $0.y.isFinite && $0.score.isFinite })
     }
 
     func testBodyOnlySimCCSpecReportsMissingFeet() throws {

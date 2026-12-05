@@ -1,5 +1,7 @@
 # Local / Server Pipeline Execution Log
 
+> 2026 年 10 月的執行與基準紀錄。Step 6–8 初期在 Linux 暫緩，其後已在 Mac 完成。後續真機與整合狀態見[整合計畫 v3](integration_guide.md)。
+
 本文件記錄 `report/integration_guide.md` 第 13 節逐步執行清單的實際結果。所有時間使用
 Asia/Taipei；既有 dirty worktree 全部視為使用者工作，不在本計畫中清理或覆寫。
 

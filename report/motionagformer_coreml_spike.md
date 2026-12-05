@@ -1,5 +1,7 @@
 # MotionAGFormer → Core ML 可行性 spike（規劃書 §13 Step 5）
 
+> 本頁記錄 Linux 轉換實驗。後續 large/243 已完成 iPhone 推論與 bundle 同步，Server 數值比對仍待驗收。見[整合計畫 Step 17](integration_guide.md#step-17--3d-與角度正式整合)。
+
 記錄日期：2026-10-04（Linux host，無 Mac/iPhone）
 腳本：`scripts/motionagformer_coreml_spike.py`
 產物：`report/motionagformer_coreml/{large_h36m,small_ap3d}/`（`model.mlpackage`、

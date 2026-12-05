@@ -1,25 +1,6 @@
 import CoreML
 import Foundation
 
-/// Heatmap models (HRNet ...): the existing DarkPose `HeatmapDecoder`.
-///
-/// `HeatmapDecoder` still reads the heatmap size from `Config` (72 × 96) and always returns the
-/// 23 HRNet joints; that matches every heatmap spec we ship. TODO(mac): when a heatmap model
-/// with another size or joint count arrives, pass `spec.output.heatmap` and
-/// `spec.keypoints.count` into `HeatmapDecoder` instead.
-struct DarkHeatmapKeypointDecoder: KeypointDecoder {
-    let decoder: HeatmapDecoder
-
-    func decode(_ output: PoseModelOutput, center: SIMD2<Double>, scale: SIMD2<Double>) throws -> [NativeKeypoint] {
-        guard case .heatmap(let heatmap) = output else {
-            throw KeypointDecoderError.wrongOutputKind(expected: .heatmap)
-        }
-        return decoder.decode(heatmap: heatmap, center: center, scale: scale).map {
-            NativeKeypoint(x: $0.x, y: $0.y, score: $0.score)
-        }
-    }
-}
-
 /// SimCC models (RTMPose ...): per keypoint, one classification vector over x and one over y,
 /// `splitRatio` times finer than the input crop.
 ///
@@ -34,6 +15,7 @@ struct SimCCKeypointDecoder: KeypointDecoder {
     /// Model input (crop) size: the space SimCC coordinates live in before the inverse affine.
     let inputWidth: Int
     let inputHeight: Int
+    let keypointCount: Int
 
     init(spec: PoseModelSpec) throws {
         guard spec.output.kind == .simcc, let simcc = spec.output.simcc else {
@@ -42,6 +24,7 @@ struct SimCCKeypointDecoder: KeypointDecoder {
         splitRatio = simcc.splitRatio
         inputWidth = spec.input.width
         inputHeight = spec.input.height
+        keypointCount = spec.keypoints.count
     }
 
     func decode(_ output: PoseModelOutput, center: SIMD2<Double>, scale: SIMD2<Double>) throws -> [NativeKeypoint] {
@@ -50,11 +33,12 @@ struct SimCCKeypointDecoder: KeypointDecoder {
         }
         let rowsX = try Self.rows(x, name: "simcc_x")
         let rowsY = try Self.rows(y, name: "simcc_y")
-        guard rowsX.count == rowsY.count else {
-            throw KeypointDecoderError.shapeMismatch("simcc_x has \(rowsX.count) keypoints, simcc_y \(rowsY.count)")
+        let xBins = Int((Double(inputWidth) * splitRatio).rounded())
+        let yBins = Int((Double(inputHeight) * splitRatio).rounded())
+        guard rowsX.count == keypointCount, rowsY.count == keypointCount,
+              rowsX.first?.count == xBins, rowsY.first?.count == yBins else {
+            throw KeypointDecoderError.shapeMismatch("expected \(keypointCount) keypoints with \(xBins)/\(yBins) SimCC bins")
         }
-        // TODO(mac): check the crop geometry (aspect ratio, bbox padding) matches how the model
-        // was trained before trusting frame coordinates; see scripts/pose_models/README.md.
         let toFrame = Geometry.affineTransform(
             center: center,
             scale: scale,
@@ -62,7 +46,8 @@ struct SimCCKeypointDecoder: KeypointDecoder {
             inverse: true
         )
         return Self.decodeCrop(rowsX: rowsX, rowsY: rowsY, splitRatio: splitRatio).map { point, score in
-            guard score > 0 else { return NativeKeypoint(x: .nan, y: .nan, score: score) }
+            // Match the server's missed-detection fallback before JSON export.
+            guard score > 0 else { return NativeKeypoint(x: center.x, y: center.y, score: 0) }
             let frame = toFrame.apply(point)
             return NativeKeypoint(x: frame.x, y: frame.y, score: score)
         }

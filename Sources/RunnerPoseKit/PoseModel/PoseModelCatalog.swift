@@ -1,18 +1,24 @@
 import Foundation
 
-/// The pose model specs bundled in `Resources/PoseModels/`, and the decoder for each.
+/// Resolves the bundled pose contracts and their matching estimators and decoders.
 ///
-/// Wiring (TODO(mac)): `RunnerPoseEngine` / `PosePipeline` still construct `HRNetRunner` and
-/// `HeatmapDecoder` directly. The next step is to have them take
-/// `spec = try PoseModelCatalog.spec(named: config.poseModelID)`,
-/// `estimator: any PoseEstimator` and `decoder = try PoseModelCatalog.decoder(for: spec, config:)`,
-/// call `estimator.predictOutput(crop:)` + `decoder.decode(...)` + `CanonicalJoints.map(...)`,
-/// and size `CropWarp` from `spec.input`. Left for when the uncommitted 2026-10-20 changes to
-/// PosePipeline.swift / HeatmapDecoder.swift are committed, so the two edits do not collide.
 public enum PoseModelCatalog {
-    /// The model used when nothing else is configured.
+    /// Standalone 2D API and BenchApp baseline.
     public static let defaultModelID = "hrnet_w48_wholebody23"
+    /// The 2D checkpoint selected by the Server upload workflow.
+    public static let serverModelID = "rtmpose_l_halpe26_mixb"
     static let directory = "PoseModels"
+
+    /// Prefer the server checkpoint when it was staged for this build. Existing
+    /// HRNet-only installations continue to load the baseline model.
+    public static var bundledLocalModelID: String {
+        guard let spec = try? runnableSpec(named: serverModelID),
+              let features = spec.coreml,
+              ModelResources.exists(features.resourceName) else {
+            return defaultModelID
+        }
+        return serverModelID
+    }
 
     /// Every valid bundled spec.
     public static func all() throws -> [PoseModelSpec] {
@@ -37,11 +43,22 @@ public enum PoseModelCatalog {
         return spec
     }
 
+    static func makeEstimator(for spec: PoseModelSpec, config: Config) throws -> any PoseEstimator {
+        try spec.require(JointName.allCases, for: "RunnerPoseKit's WholeBody23 output")
+        if spec.id == HRNetRunner.modelID {
+            return try HRNetRunner(config: config)
+        }
+        guard spec.output.kind == .simcc else {
+            throw PoseModelSpecError.notRunnableOnDevice(spec.id)
+        }
+        return try CoreMLSimCCPoseEstimator(spec: spec, computeUnits: config.computeUnits)
+    }
+
     /// The decoder for a spec's `decoder` field.
     static func decoder(for spec: PoseModelSpec, config: Config) throws -> any KeypointDecoder {
         switch spec.decoder {
         case .darkHeatmap:
-            return DarkHeatmapKeypointDecoder(decoder: HeatmapDecoder(config: config))
+            return HeatmapDecoder(config: config)
         case .simccArgmax:
             return try SimCCKeypointDecoder(spec: spec)
         case .argmaxHeatmap:
@@ -51,8 +68,17 @@ public enum PoseModelCatalog {
     }
 
     private static func specURLs() -> [URL] {
-        // TODO(mac): from the Flutter plugin the resources may live in another bundle; mirror
-        // ModelResources.locate's bundle search if Bundle.module does not find them there.
-        Bundle.module.urls(forResourcesWithExtension: "json", subdirectory: directory) ?? []
+        var seen = Set<String>()
+        return ModelResources.candidateBundles.flatMap { bundle in
+            let nested = (bundle.urls(forResourcesWithExtension: "json", subdirectory: directory) ?? [])
+                .map { $0 as URL }
+            // CocoaPods may copy individually matched JSON files to the bundle root.
+            let flat = [defaultModelID, serverModelID].compactMap {
+                bundle.url(forResource: $0, withExtension: "json")
+            }
+            return nested + flat
+        }.filter {
+            seen.insert($0.lastPathComponent).inserted
+        }
     }
 }

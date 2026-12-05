@@ -12,7 +12,6 @@
 		6847F4E32E3298801969DFF1 /* SkeletonOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D688E85E298D45EA218DFF1 /* SkeletonOverlayView.swift */; };
 		6E8222AC9B50575DE06E10BB /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEAF67A3356AB4A1B28044F5 /* ContentView.swift */; };
 		A1950D1F9B176CDE0A04955A /* BenchAppApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29CAC2A06A90DA1460C6CC92 /* BenchAppApp.swift */; };
-		B7425178304EB26000B39042 /* UltralyticsYOLO in Frameworks */ = {isa = PBXBuildFile; productRef = B7425177304EB26000B39042 /* UltralyticsYOLO */; };
 		B79CD348306E43F4003B2401 /* RunnerPoseKit in Frameworks */ = {isa = PBXBuildFile; productRef = B79CD347306E43F4003B2401 /* RunnerPoseKit */; };
 		C0D3A1023100000000000001 /* RunnerAnalysisKit in Frameworks */ = {isa = PBXBuildFile; productRef = C0D3A1013100000000000001 /* RunnerAnalysisKit */; };
 /* End PBXBuildFile section */
@@ -21,61 +20,10 @@
 		29CAC2A06A90DA1460C6CC92 /* BenchAppApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchAppApp.swift; sourceTree = "<group>"; };
 		2C715F99B07142059D7BB7FF /* BenchApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BenchApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8D688E85E298D45EA218DFF1 /* SkeletonOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkeletonOverlayView.swift; sourceTree = "<group>"; };
-		B76BDB5F306E3D9E002BA338 /* BenchReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchReport.swift; sourceTree = "<group>"; };
-		B76BDB60306E3D9E002BA338 /* BenchResultStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchResultStore.swift; sourceTree = "<group>"; };
-		B76BDB61306E3D9E002BA338 /* Samplers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Samplers.swift; sourceTree = "<group>"; };
-		B76BDB62306E3D9E002BA338 /* StageTimer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StageTimer.swift; sourceTree = "<group>"; };
-		B76BDB64306E3D9E002BA338 /* BBoxTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BBoxTracker.swift; sourceTree = "<group>"; };
-		B76BDB65306E3D9E002BA338 /* CropWarp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CropWarp.swift; sourceTree = "<group>"; };
-		B76BDB66306E3D9E002BA338 /* Geometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Geometry.swift; sourceTree = "<group>"; };
-		B76BDB67306E3D9E002BA338 /* HeatmapDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeatmapDecoder.swift; sourceTree = "<group>"; };
-		B76BDB68306E3D9E002BA338 /* HRNetRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HRNetRunner.swift; sourceTree = "<group>"; };
-		B76BDB69306E3D9E002BA338 /* ModelResources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelResources.swift; sourceTree = "<group>"; };
-		B76BDB6A306E3D9E002BA338 /* PersonDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonDetector.swift; sourceTree = "<group>"; };
-		B76BDB6B306E3D9E002BA338 /* PosePipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosePipeline.swift; sourceTree = "<group>"; };
-		B76BDB6C306E3D9E002BA338 /* PrescanFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrescanFilter.swift; sourceTree = "<group>"; };
-		B76BDB6D306E3D9E002BA338 /* VideoFrameReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoFrameReader.swift; sourceTree = "<group>"; };
-		B76BDB6F306E3D9E002BA338 /* HRNetRunnerWholeBody23.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = HRNetRunnerWholeBody23.mlpackage; sourceTree = "<group>"; };
-		B76BDB70306E3D9E002BA338 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
-		B76BDB71306E3D9E002BA338 /* yolo26l.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = yolo26l.mlpackage; sourceTree = "<group>"; };
-		B76BDB72306E3D9E002BA338 /* yolo26n.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = yolo26n.mlpackage; sourceTree = "<group>"; };
-		B76BDB74306E3D9E002BA338 /* Config.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Config.swift; sourceTree = "<group>"; };
-		B76BDB75306E3D9E002BA338 /* DebugLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLog.swift; sourceTree = "<group>"; };
-		B76BDB76306E3D9E002BA338 /* RunnerPose.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerPose.swift; sourceTree = "<group>"; };
-		B76BDB77306E3D9E002BA338 /* RunnerPoseDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerPoseDiagnostics.swift; sourceTree = "<group>"; };
-		B76BDB78306E3D9E002BA338 /* RunnerPoseEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerPoseEngine.swift; sourceTree = "<group>"; };
-		B76BDB79306E3D9E002BA338 /* RunnerPoseError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerPoseError.swift; sourceTree = "<group>"; };
-		B76BDB7A306E3D9E002BA338 /* RunnerPoseVideoExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerPoseVideoExporter.swift; sourceTree = "<group>"; };
-		B76BDB7C306E3DC6002BA338 /* BenchReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchReport.swift; sourceTree = "<group>"; };
-		B76BDB7D306E3DC6002BA338 /* BenchResultStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchResultStore.swift; sourceTree = "<group>"; };
-		B76BDB7E306E3DC6002BA338 /* Samplers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Samplers.swift; sourceTree = "<group>"; };
-		B76BDB7F306E3DC6002BA338 /* StageTimer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StageTimer.swift; sourceTree = "<group>"; };
-		B76BDB81306E3DC6002BA338 /* BBoxTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BBoxTracker.swift; sourceTree = "<group>"; };
-		B76BDB82306E3DC6002BA338 /* CropWarp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CropWarp.swift; sourceTree = "<group>"; };
-		B76BDB83306E3DC6002BA338 /* Geometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Geometry.swift; sourceTree = "<group>"; };
-		B76BDB84306E3DC6002BA338 /* HeatmapDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeatmapDecoder.swift; sourceTree = "<group>"; };
-		B76BDB85306E3DC6002BA338 /* HRNetRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HRNetRunner.swift; sourceTree = "<group>"; };
-		B76BDB86306E3DC6002BA338 /* ModelResources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelResources.swift; sourceTree = "<group>"; };
-		B76BDB87306E3DC6002BA338 /* PersonDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonDetector.swift; sourceTree = "<group>"; };
-		B76BDB88306E3DC6002BA338 /* PosePipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PosePipeline.swift; sourceTree = "<group>"; };
-		B76BDB89306E3DC6002BA338 /* PrescanFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrescanFilter.swift; sourceTree = "<group>"; };
-		B76BDB8A306E3DC6002BA338 /* VideoFrameReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoFrameReader.swift; sourceTree = "<group>"; };
-		B76BDB8C306E3DC6002BA338 /* HRNetRunnerWholeBody23.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = HRNetRunnerWholeBody23.mlpackage; sourceTree = "<group>"; };
-		B76BDB8D306E3DC6002BA338 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
-		B76BDB8E306E3DC6002BA338 /* yolo26l.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = yolo26l.mlpackage; sourceTree = "<group>"; };
-		B76BDB8F306E3DC6002BA338 /* yolo26n.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = yolo26n.mlpackage; sourceTree = "<group>"; };
-		B76BDB91306E3DC6002BA338 /* Config.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Config.swift; sourceTree = "<group>"; };
-		B76BDB92306E3DC6002BA338 /* DebugLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLog.swift; sourceTree = "<group>"; };
-		B76BDB93306E3DC6002BA338 /* RunnerPose.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerPose.swift; sourceTree = "<group>"; };
-		B76BDB94306E3DC6002BA338 /* RunnerPoseDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerPoseDiagnostics.swift; sourceTree = "<group>"; };
-		B76BDB95306E3DC6002BA338 /* RunnerPoseEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerPoseEngine.swift; sourceTree = "<group>"; };
-		B76BDB96306E3DC6002BA338 /* RunnerPoseError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerPoseError.swift; sourceTree = "<group>"; };
-		B76BDB97306E3DC6002BA338 /* RunnerPoseVideoExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerPoseVideoExporter.swift; sourceTree = "<group>"; };
 		C64AD7634DD8AF2DF3502D7C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		EABE27ABCA81DD7CCB23DAF6 /* BenchRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchRunner.swift; sourceTree = "<group>"; };
 		EDCCAA7F5679662DC2B036AC /* ResultsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResultsView.swift; sourceTree = "<group>"; };
 		EEAF67A3356AB4A1B28044F5 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
-		F084DAB6EA0A325744C42310 /* runner-pose-ondevice */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "runner-pose-ondevice"; path = ..; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -85,21 +33,12 @@
 			files = (
 				C0D3A1023100000000000001 /* RunnerAnalysisKit in Frameworks */,
 				B79CD348306E43F4003B2401 /* RunnerPoseKit in Frameworks */,
-				B7425178304EB26000B39042 /* UltralyticsYOLO in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		59BE2E0DABF48428F0392B16 /* Packages */ = {
-			isa = PBXGroup;
-			children = (
-				F084DAB6EA0A325744C42310 /* runner-pose-ondevice */,
-			);
-			name = Packages;
-			sourceTree = "<group>";
-		};
 		7593C2535E65F0B8C64D2DC2 /* Products */ = {
 			isa = PBXGroup;
 			children = (
@@ -112,141 +51,8 @@
 			isa = PBXGroup;
 			children = (
 				E3D07CADBF0B8C79B11CEEC0 /* BenchApp */,
-				59BE2E0DABF48428F0392B16 /* Packages */,
-				B76BDB5E306E3D2A002BA338 /* Frameworks */,
 				7593C2535E65F0B8C64D2DC2 /* Products */,
 			);
-			sourceTree = "<group>";
-		};
-		B76BDB5E306E3D2A002BA338 /* Frameworks */ = {
-			isa = PBXGroup;
-			children = (
-				B76BDB99306E3DC6002BA338 /* Sources */,
-				B76BDB7B306E3D9E002BA338 /* RunnerPoseKit */,
-			);
-			name = Frameworks;
-			sourceTree = "<group>";
-		};
-		B76BDB63306E3D9E002BA338 /* Bench */ = {
-			isa = PBXGroup;
-			children = (
-				B76BDB5F306E3D9E002BA338 /* BenchReport.swift */,
-				B76BDB60306E3D9E002BA338 /* BenchResultStore.swift */,
-				B76BDB61306E3D9E002BA338 /* Samplers.swift */,
-				B76BDB62306E3D9E002BA338 /* StageTimer.swift */,
-			);
-			path = Bench;
-			sourceTree = "<group>";
-		};
-		B76BDB6E306E3D9E002BA338 /* Pipeline */ = {
-			isa = PBXGroup;
-			children = (
-				B76BDB64306E3D9E002BA338 /* BBoxTracker.swift */,
-				B76BDB65306E3D9E002BA338 /* CropWarp.swift */,
-				B76BDB66306E3D9E002BA338 /* Geometry.swift */,
-				B76BDB67306E3D9E002BA338 /* HeatmapDecoder.swift */,
-				B76BDB68306E3D9E002BA338 /* HRNetRunner.swift */,
-				B76BDB69306E3D9E002BA338 /* ModelResources.swift */,
-				B76BDB6A306E3D9E002BA338 /* PersonDetector.swift */,
-				B76BDB6B306E3D9E002BA338 /* PosePipeline.swift */,
-				B76BDB6C306E3D9E002BA338 /* PrescanFilter.swift */,
-				B76BDB6D306E3D9E002BA338 /* VideoFrameReader.swift */,
-			);
-			path = Pipeline;
-			sourceTree = "<group>";
-		};
-		B76BDB73306E3D9E002BA338 /* Resources */ = {
-			isa = PBXGroup;
-			children = (
-				B76BDB6F306E3D9E002BA338 /* HRNetRunnerWholeBody23.mlpackage */,
-				B76BDB70306E3D9E002BA338 /* README.md */,
-				B76BDB71306E3D9E002BA338 /* yolo26l.mlpackage */,
-				B76BDB72306E3D9E002BA338 /* yolo26n.mlpackage */,
-			);
-			path = Resources;
-			sourceTree = "<group>";
-		};
-		B76BDB7B306E3D9E002BA338 /* RunnerPoseKit */ = {
-			isa = PBXGroup;
-			children = (
-				B76BDB63306E3D9E002BA338 /* Bench */,
-				B76BDB6E306E3D9E002BA338 /* Pipeline */,
-				B76BDB73306E3D9E002BA338 /* Resources */,
-				B76BDB74306E3D9E002BA338 /* Config.swift */,
-				B76BDB75306E3D9E002BA338 /* DebugLog.swift */,
-				B76BDB76306E3D9E002BA338 /* RunnerPose.swift */,
-				B76BDB77306E3D9E002BA338 /* RunnerPoseDiagnostics.swift */,
-				B76BDB78306E3D9E002BA338 /* RunnerPoseEngine.swift */,
-				B76BDB79306E3D9E002BA338 /* RunnerPoseError.swift */,
-				B76BDB7A306E3D9E002BA338 /* RunnerPoseVideoExporter.swift */,
-			);
-			name = RunnerPoseKit;
-			path = ../Sources/RunnerPoseKit;
-			sourceTree = "<group>";
-		};
-		B76BDB80306E3DC6002BA338 /* Bench */ = {
-			isa = PBXGroup;
-			children = (
-				B76BDB7C306E3DC6002BA338 /* BenchReport.swift */,
-				B76BDB7D306E3DC6002BA338 /* BenchResultStore.swift */,
-				B76BDB7E306E3DC6002BA338 /* Samplers.swift */,
-				B76BDB7F306E3DC6002BA338 /* StageTimer.swift */,
-			);
-			path = Bench;
-			sourceTree = "<group>";
-		};
-		B76BDB8B306E3DC6002BA338 /* Pipeline */ = {
-			isa = PBXGroup;
-			children = (
-				B76BDB81306E3DC6002BA338 /* BBoxTracker.swift */,
-				B76BDB82306E3DC6002BA338 /* CropWarp.swift */,
-				B76BDB83306E3DC6002BA338 /* Geometry.swift */,
-				B76BDB84306E3DC6002BA338 /* HeatmapDecoder.swift */,
-				B76BDB85306E3DC6002BA338 /* HRNetRunner.swift */,
-				B76BDB86306E3DC6002BA338 /* ModelResources.swift */,
-				B76BDB87306E3DC6002BA338 /* PersonDetector.swift */,
-				B76BDB88306E3DC6002BA338 /* PosePipeline.swift */,
-				B76BDB89306E3DC6002BA338 /* PrescanFilter.swift */,
-				B76BDB8A306E3DC6002BA338 /* VideoFrameReader.swift */,
-			);
-			path = Pipeline;
-			sourceTree = "<group>";
-		};
-		B76BDB90306E3DC6002BA338 /* Resources */ = {
-			isa = PBXGroup;
-			children = (
-				B76BDB8C306E3DC6002BA338 /* HRNetRunnerWholeBody23.mlpackage */,
-				B76BDB8D306E3DC6002BA338 /* README.md */,
-				B76BDB8E306E3DC6002BA338 /* yolo26l.mlpackage */,
-				B76BDB8F306E3DC6002BA338 /* yolo26n.mlpackage */,
-			);
-			path = Resources;
-			sourceTree = "<group>";
-		};
-		B76BDB98306E3DC6002BA338 /* RunnerPoseKit */ = {
-			isa = PBXGroup;
-			children = (
-				B76BDB80306E3DC6002BA338 /* Bench */,
-				B76BDB8B306E3DC6002BA338 /* Pipeline */,
-				B76BDB90306E3DC6002BA338 /* Resources */,
-				B76BDB91306E3DC6002BA338 /* Config.swift */,
-				B76BDB92306E3DC6002BA338 /* DebugLog.swift */,
-				B76BDB93306E3DC6002BA338 /* RunnerPose.swift */,
-				B76BDB94306E3DC6002BA338 /* RunnerPoseDiagnostics.swift */,
-				B76BDB95306E3DC6002BA338 /* RunnerPoseEngine.swift */,
-				B76BDB96306E3DC6002BA338 /* RunnerPoseError.swift */,
-				B76BDB97306E3DC6002BA338 /* RunnerPoseVideoExporter.swift */,
-			);
-			path = RunnerPoseKit;
-			sourceTree = "<group>";
-		};
-		B76BDB99306E3DC6002BA338 /* Sources */ = {
-			isa = PBXGroup;
-			children = (
-				B76BDB98306E3DC6002BA338 /* RunnerPoseKit */,
-			);
-			name = Sources;
-			path = ../Sources;
 			sourceTree = "<group>";
 		};
 		E3D07CADBF0B8C79B11CEEC0 /* BenchApp */ = {
@@ -278,7 +84,6 @@
 			);
 			name = BenchApp;
 			packageProductDependencies = (
-				B7425177304EB26000B39042 /* UltralyticsYOLO */,
 				B79CD347306E43F4003B2401 /* RunnerPoseKit */,
 				C0D3A1013100000000000001 /* RunnerAnalysisKit */,
 			);
@@ -305,8 +110,7 @@
 			mainGroup = 797937C2E3318DC22F5A1A89;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				B7425176304EB26000B39042 /* XCLocalSwiftPackageReference "../../../Documents/yolo-ios-app" */,
-				B7425179304EB3A500B39042 /* XCLocalSwiftPackageReference "../../runner-pose-ondevice" */,
+				B7425179304EB3A500B39042 /* XCLocalSwiftPackageReference ".." */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 7593C2535E65F0B8C64D2DC2 /* Products */;
@@ -520,27 +324,21 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		B7425176304EB26000B39042 /* XCLocalSwiftPackageReference "../../../Documents/yolo-ios-app" */ = {
+		B7425179304EB3A500B39042 /* XCLocalSwiftPackageReference ".." */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = "../../../Documents/yolo-ios-app";
-		};
-		B7425179304EB3A500B39042 /* XCLocalSwiftPackageReference "../../runner-pose-ondevice" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = "../../runner-pose-ondevice";
+			relativePath = "..";
 		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		B7425177304EB26000B39042 /* UltralyticsYOLO */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = UltralyticsYOLO;
-		};
 		B79CD347306E43F4003B2401 /* RunnerPoseKit */ = {
 			isa = XCSwiftPackageProductDependency;
+			package = B7425179304EB3A500B39042 /* XCLocalSwiftPackageReference ".." */;
 			productName = RunnerPoseKit;
 		};
 		C0D3A1013100000000000001 /* RunnerAnalysisKit */ = {
 			isa = XCSwiftPackageProductDependency;
+			package = B7425179304EB3A500B39042 /* XCLocalSwiftPackageReference ".." */;
 			productName = RunnerAnalysisKit;
 		};
 /* End XCSwiftPackageProductDependency section */

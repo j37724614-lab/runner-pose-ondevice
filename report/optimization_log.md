@@ -1,5 +1,7 @@
 # optimization_log.md
 
+實作現況見[記憶體配置](../docs/memory_layout.md)。下表是前後比較的量測模板，數字 0 或 ε 表示原訂目標。實機 Release 量測仍待補。
+
 One row per optimisation commit (規劃書 §04 / §05 P2). Measure before/after on the
 main device, same video, same compute unit, 15 runs / 3 warmup.
 

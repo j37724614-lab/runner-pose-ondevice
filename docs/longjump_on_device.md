@@ -8,10 +8,10 @@
 
 LongJumpKit 只用 Foundation，不依賴 Core ML 或 AVFoundation，所以：
 
-- 在 iPhone 上，它接在 RunnerPoseKit 產生的骨架後面；
-- 在 Linux 上，它可以用 Docker 裡的 Swift 編譯和測試，不需要 Mac。
+- iPhone 整合預計接在 RunnerPoseKit 產生的骨架後面。
+- 在 Linux 上，可用 Docker 裡的 Swift 編譯和測試。
 
-## 現況（2026-11-19）
+## 現況（2026-12-05）
 
 | 項目 | 狀態 |
 |---|---|
@@ -25,6 +25,8 @@ LongJumpKit 只用 Foundation，不依賴 Core ML 或 AVFoundation，所以：
 | 手機上的分割模型（Core ML） | 還沒做，見「沙痕」一節 |
 | 接進 RunnerAnalysisKit／App | 還沒做，要在 Mac 上進行 |
 | 檢查圖（landing_check.jpg 等） | 不移植。改成播放時再畫（計畫階段 4） |
+
+2026-12-05 在 Linux Docker 重跑 Release 測試，53 項全數通過，含 33 案完整分析重播和 5 案沙痕搜尋。11 月移除 Server 已淘汰的 `slowestFootSpeed` 後，原 fixture 的舊欄位仍可讀取。
 
 ## 怎麼用
 

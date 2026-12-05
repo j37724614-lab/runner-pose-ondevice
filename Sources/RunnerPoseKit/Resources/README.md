@@ -3,10 +3,7 @@
 `.mlpackage` files are large binaries and are `.gitignore`d. Place them here **on the Mac**
 before `swift build` / opening BenchApp.
 
-**Easiest:** run `scripts/fetch_models.sh` from the repo root — it downloads the YOLO
-`.mlpackage`s, copies the HRNet model from `runner-analysis-pipeline` (or `HRNET_URL=`),
-stages everything into this folder, and keeps a copy under `models/`. See
-`models/README.md` for the full manifest. The manual steps below are the fallback.
+From the repository root, run `scripts/fetch_models.sh --scales l` to stage HRNet and the default YOLO26L package here. Use `--scales l x` to also stage YOLO26X for BenchApp. The script caches downloads under `models/`. See the [model staging guide](../../../models/README.md) for release assets and local fallbacks.
 
 | File | Source | Notes |
 |---|---|---|
@@ -24,17 +21,11 @@ curl -L -o yolo26n.mlpackage.zip \
 unzip yolo26n.mlpackage.zip -d .
 ```
 
-**BenchApp** bundles all five YOLO scales so the §08 先導 sweep can switch between them
-on the phone. The **production `RunnerPoseKit`** should keep only the scale picked after
-that sweep (規劃書 §08 / §12) — trim this folder and `DetectorModel` before shipping into
-the main app.
-
-The YOLO `.mlpackage`s here are also consumed through the `UltralyticsYOLO` SwiftPM
-dependency's loader; see `PersonDetector.swift` `TODO(mac)`.
+BenchApp can run the detector scales staged before the build. `YOLO26Detector` loads those packages through `UltralyticsYOLO` on iOS. Vision is also available as a comparison detector.
 
 ## `PoseModels/` — 2D pose model specs (in git)
 
 JSON descriptions of the 2D pose models the app can run (input size, output kind, keypoint
 mapping, Core ML package name). Copied from `runner-analysis-pipeline/core/pose_models/specs/`
 by `scripts/pose_models/sync_pose_specs.py` — edit them in the pipeline, not here. See
-`scripts/pose_models/README.md`.
+the [2D model tooling guide](../../../scripts/pose_models/README.md).

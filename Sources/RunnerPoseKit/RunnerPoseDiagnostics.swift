@@ -2,10 +2,21 @@ import CoreVideo
 import Foundation
 
 public enum RunnerPoseDiagnostics {
+    @available(*, deprecated, message: "Use runDummyInput(config:includeDetector:includePose:) to test the configured pose model.")
     public static func runDummyInput(
         config: Config = Config(),
         includeDetector: Bool = true,
-        includeHRNet: Bool = true
+        includeHRNet: Bool
+    ) async -> [String] {
+        var hrnetConfig = config
+        hrnetConfig.poseModelID = PoseModelCatalog.defaultModelID
+        return await runDummyInput(config: hrnetConfig, includeDetector: includeDetector, includePose: includeHRNet)
+    }
+
+    public static func runDummyInput(
+        config: Config = Config(),
+        includeDetector: Bool = true,
+        includePose: Bool = true
     ) async -> [String] {
         var lines: [String] = []
 
@@ -14,53 +25,59 @@ public enum RunnerPoseDiagnostics {
             DebugLog.mark("Dummy: \(message)")
         }
 
-        record("begin detector=\(config.detectorModel.rawValue) computeUnits=\(config.computeUnits)")
+        record("begin detector=\(config.detectorModel.rawValue) pose=\(config.poseModelID) computeUnits=\(config.computeUnits)")
 
         if includeDetector {
             do {
-            let detector = try DetectorFactory.make(config)
+                let detector = try DetectorFactory.make(config)
 
-            let detectorWarmupStart = Date()
-            try await withTimeout(seconds: 20, label: "detector warmUp") {
-                await detector.warmUp()
-            }
-            record("detector warmUp ok ms=\(milliseconds(since: detectorWarmupStart))")
+                let detectorWarmupStart = Date()
+                try await withTimeout(seconds: 20, label: "detector warmUp") {
+                    await detector.warmUp()
+                }
+                record("detector warmUp ok ms=\(milliseconds(since: detectorWarmupStart))")
 
-            let detectStart = Date()
-            let detections = try await withTimeout(seconds: 20, label: "detector dummy detect") {
-                let detectorFrame = try blankPixelBuffer(width: config.detectorImageSize, height: config.detectorImageSize)
-                return try await detector.detect(
-                    detectorFrame,
-                    frameSize: CGSize(width: config.detectorImageSize, height: config.detectorImageSize)
-                )
-            }
-            record("detector dummy detect ok detections=\(detections.count) ms=\(milliseconds(since: detectStart))")
-        } catch {
-            record("detector failed: \(error)")
+                let detectStart = Date()
+                let detections = try await withTimeout(seconds: 20, label: "detector dummy detect") {
+                    let frame = try blankPixelBuffer(width: config.detectorImageSize, height: config.detectorImageSize)
+                    return try await detector.detect(
+                        frame,
+                        frameSize: CGSize(width: config.detectorImageSize, height: config.detectorImageSize)
+                    )
+                }
+                record("detector dummy detect ok detections=\(detections.count) ms=\(milliseconds(since: detectStart))")
+            } catch {
+                record("detector failed: \(error)")
             }
         } else {
             record("detector skipped")
         }
 
-        if includeHRNet {
+        if includePose {
             do {
-            let hrnetStart = Date()
-            let hrnet = try await withTimeout(seconds: 20, label: "HRNet load") {
-                try HRNetRunner(config: config)
-            }
-            record("HRNet load ok ms=\(milliseconds(since: hrnetStart))")
-
-            let predictStart = Date()
-            let heatmap = try await withTimeout(seconds: 20, label: "HRNet dummy predict") {
-                let crop = try blankPixelBuffer(width: config.hrnetInputWidth, height: config.hrnetInputHeight)
-                return try hrnet.predict(crop: crop)
-            }
-            record("HRNet dummy predict ok shape=\(heatmap.shape.map(\.intValue)) ms=\(milliseconds(since: predictStart))")
-        } catch {
-            record("HRNet failed: \(error)")
+                let summary = try await withTimeout(seconds: 40, label: "\(config.poseModelID) load and dummy predict") {
+                    let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
+                    let estimator = try PoseModelCatalog.makeEstimator(for: spec, config: config)
+                    let crop = try blankPixelBuffer(width: spec.input.width, height: spec.input.height)
+                    let predictStart = Date()
+                    let output = try estimator.predictOutput(crop: crop)
+                    let predictMs = milliseconds(since: predictStart)
+                    let shapes: String
+                    switch output {
+                    case .heatmap(let heatmap):
+                        shapes = "heatmap=\(heatmap.shape.map(\.intValue))"
+                    case .simcc(let x, let y):
+                        shapes = "simcc_x=\(x.shape.map(\.intValue)) simcc_y=\(y.shape.map(\.intValue))"
+                    }
+                    let loadMs = Int(estimator.loadSeconds * 1_000)
+                    return "\(estimator.modelID) dummy predict ok \(shapes) load_ms=\(loadMs) predict_ms=\(predictMs)"
+                }
+                record(summary)
+            } catch {
+                record("\(config.poseModelID) failed: \(error)")
             }
         } else {
-            record("HRNet skipped")
+            record("pose skipped")
         }
 
         record("end")

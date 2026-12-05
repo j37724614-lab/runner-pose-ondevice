@@ -86,7 +86,7 @@ public actor CoreMLMotionAGFormerPredictor: MotionAGFormerPredicting {
     }
 }
 
-/// Keeps the MotionAGFormer model out of memory during YOLO/HRNet processing.
+/// Keeps the MotionAGFormer model out of memory during detection and 2D pose inference.
 /// A predictor is loaded when the 3D stage begins and released when that stage
 /// returns, so consecutive Local runs do not retain a cached 3D model.
 public struct OnDemandMotionAGFormer3DProcessor: Analysis3DProcessing {

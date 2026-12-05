@@ -31,17 +31,17 @@ enum ModelResources {
         (try? locate(name)) != nil
     }
 
-    private static var candidateBundles: [Bundle] {
+    static var candidateBundles: [Bundle] {
         var bundles: [Bundle] = []
 #if SWIFT_PACKAGE
         bundles.append(.module)
 #endif
         let frameworkBundle = Bundle(for: BundleToken.self)
-        if let resourceURL = frameworkBundle.url(
-            forResource: "RunnerPoseKitResources",
-            withExtension: "bundle"
-        ), let resourceBundle = Bundle(url: resourceURL) {
-            bundles.append(resourceBundle)
+        for bundle in [frameworkBundle, .main] {
+            if let resourceURL = bundle.url(forResource: "RunnerPoseKitResources", withExtension: "bundle"),
+               let resourceBundle = Bundle(url: resourceURL), !bundles.contains(resourceBundle) {
+                bundles.append(resourceBundle)
+            }
         }
         bundles.append(frameworkBundle)
         bundles.append(.main)

@@ -4,6 +4,13 @@ import Foundation
 public struct StageTimer: Sendable {
     public enum Stage: String, CaseIterable, Sendable, Codable {
         case prescan, decode, detect, warp, hrnet, postproc
+
+        /// The JSON key remains "hrnet" so existing benchmark readers remain compatible.
+        public static let poseInference: Self = .hrnet
+
+        public var displayName: String {
+            self == .poseInference ? "2D pose" : rawValue
+        }
     }
 
     private var samples: [Stage: [Double]] = [:]

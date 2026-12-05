@@ -1,3 +1,4 @@
+import CoreML
 import XCTest
 import simd
 @testable import RunnerPoseKit
@@ -9,6 +10,29 @@ final class DarkPoseParityTests: XCTestCase {
     /// Acceptance threshold (規劃書 §09 精度: target < 2 px overall; the port itself
     /// must be much tighter than the model error).
     let maxJointErrorPx = 0.5
+
+    func testFastPeaksReadsFloat32BackingWithoutFlattening() throws {
+        let heatmap = try MLMultiArray(
+            shape: [1, 2, 4, 5].map { NSNumber(value: $0) },
+            dataType: .float32
+        )
+        let pointer = heatmap.dataPointer.bindMemory(to: Float.self, capacity: heatmap.count)
+        for index in 0..<heatmap.count { pointer[index] = 0 }
+        pointer[1 * 5 + 2] = 0.9
+        pointer[1 * 5 + 3] = 0.8 // joint 0: quarter-pixel moves right
+        let jointStride = 4 * 5
+        pointer[jointStride + 2 * 5 + 3] = 0.9
+        pointer[jointStride + 3 * 5 + 3] = 0.8 // joint 1: quarter-pixel moves down
+
+        let peaks = HeatmapDecoder.fastPeaks(heatmap, joints: 2, height: 4, width: 5)
+
+        XCTAssertEqual(peaks.coords[0].x, 2.25)
+        XCTAssertEqual(peaks.coords[0].y, 1.0)
+        XCTAssertEqual(peaks.maxVals[0], 0.9, accuracy: 0.0001)
+        XCTAssertEqual(peaks.coords[1].x, 3.0)
+        XCTAssertEqual(peaks.coords[1].y, 2.25)
+        XCTAssertEqual(peaks.maxVals[1], 0.9, accuracy: 0.0001)
+    }
 
     func testDecodeMatchesPipeline() throws {
         if skipIfNoFixtures() { return }

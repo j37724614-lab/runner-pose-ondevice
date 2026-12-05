@@ -1,13 +1,13 @@
 # Runner Analysis Local / Server 整合計畫（v3）
 
-> 更新日期：2026-10-08
+> 狀態索引核對於 2026-12-05。各 Step 保留其實作與驗收日期。
 > 本版取代 v2「手機只做 2D、server 繼續做下游分析」的 hybrid 方案。
 >
 > 新目標是：在 Flutter App 的**上傳頁面**讓使用者選擇「Server 運算」、
 > 「Local 運算」或開發期使用的「Compare（兩者都跑）」。Server 模式沿用
 > `runner-analysis-pipeline`；Local 模式則由
-> iPhone 在裝置上完成與 server pipeline **功能等價**的分析。錄影頁面本期不接
-> Local pipeline，仍維持既有 Server 流程。
+> iPhone 在裝置上完成與 server pipeline **功能等價**的分析。錄影頁面已開始接入
+> 單一 iPhone／單相機 Local pipeline；多手機與多相機錄影仍維持既有 Server 流程。
 
 ## 1. 決策摘要
 
@@ -22,9 +22,9 @@
 4. 運算模式使用 `AnalysisMode.server / AnalysisMode.local / AnalysisMode.compare`。畫面建議用
    Radio 或 Segmented Control 三選一；`compare` 的語意就是 Server 與 Local 都執行。不要使用
    兩個獨立 checkbox，避免兩個都沒選、結果覆寫與狀態組合不明確。
-5. Local V1 只支援上傳頁中「同一台裝置一次取得完整相機影片集合」的流程。分次上傳、
-   不同裝置補傳與錄影協作流程仍使用 Server，因為完整多相機 Local pipeline 必須同時取得
-   所有影片、相機順序與校正資料。
+5. Local V1 支援上傳頁中「同一台裝置一次取得完整相機影片集合」，以及單一 iPhone／單相機
+   現場錄影。分次上傳、不同裝置補傳與多相機錄影協作仍使用 Server，因為完整多相機 Local
+   pipeline 必須同時取得所有影片、相機順序與校正資料。
 6. Server pipeline 是 Local 實作的 reference oracle。功能一致代表輸入語意、輸出 schema、
    使用者可見指標與影片結果一致；不要求 Python 與 Swift 每個浮點數 bitwise identical。
 
@@ -35,7 +35,7 @@
 - 上傳頁可選 `Server`、`Local` 或 `Compare`，預設為 Server。
 - `Compare` 供開發期使用，對同一份輸入同時產生 Server 與 Local 結果及差異報告。
 - Server 運算不改變既有成功路徑。
-- Local 運算支援從檔案選擇器取得的影片，不依賴相機錄影流程。
+- Local 運算支援從檔案選擇器取得的影片，並已接入單台 iPhone 的單相機錄影流程。
 - Local 最終支援 `runner-analysis-pipeline` 正式流程目前提供的主要能力：
   - 多相機 prescan、主跑者選擇、tracking 與 frame mapping。
   - HRNet WholeBody-23 2D pose。
@@ -49,7 +49,7 @@
 
 ### 明確不在本期
 
-- `record_camera_view.dart` 的 Local 分析。
+- 多手機／多相機錄影的 Local 分析。
 - 多台手機錄影後在各手機分散運算，再合併結果。
 - 完全離線的帳號、歷史紀錄與跨裝置同步。
 - Android Local pipeline。
@@ -61,19 +61,18 @@
 | 能力 | Server (`runner-analysis-pipeline`) | Local 現況 | Local 目標 |
 |---|---|---|---|
 | Prescan | 有 | 有 | 對齊正式參數與有效幀語意 |
-| 主跑者 tracking | 多相機、frame/bbox map、crop offsets | 單影片 bbox tracker | 支援正式多相機 mapping 與校正資料 |
+| 主跑者 tracking | 多相機、frame/bbox map、crop offsets | 逐相機循序處理、ROI 與單鏡 bbox tracker | 支援正式多相機 mapping 與校正資料 |
 | 2D pose | HRNet WholeBody-23 | Core ML HRNet WholeBody-23 | 通過共同 golden fixtures |
-| 2D 後處理 | Python/NumPy/SciPy | 僅 DarkPose decode | 移植正式 smoothing/normalization/status 邏輯 |
+| 2D 後處理 | Python/NumPy/SciPy | heatmap decode、23 點原圖座標與供 3D 使用的 H36M17 轉換 | 移植正式 smoothing/normalization/status 邏輯 |
 | 3D pose | MotionAGFormer | Core ML large/243 真機垂直切片已通過 | 完成 Server golden 數值 gate 與裝置矩陣 |
 | 速度／距離 | bbox map + homography/pixel fallback | 已接正式 metrics artifact，待 Mac／真機 gate | Swift 與 Server golden 數值對齊 |
 | Leg identity / gait | 有 | temporal identity、touchdown/toe-off、step/stride/cadence 垂直切片 | 補 anchor-aware DP、跨鏡 boundary、long-jump 與 golden gate |
-| Overlay | 多種結果影片 | 只有 2D skeleton benchmark overlay | 產生產品真正消費的必要影片 |
-| 結果保存 | backend RunSession / DB / 檔案 | 無 | 上傳 result bundle 與原始影片供回放；backend 不以該影片重新運算 |
-| Flutter 整合 | 既有 REST upload | plugin 骨架 | typed bridge + progress/cancel/error/result |
+| Overlay | 多種結果影片 | 可依請求產生單相機骨架 overlay | 補齊產品需要的影片與多相機輸出 |
+| 結果保存 | backend RunSession / DB / 檔案 | 單影片已通過 bundle／原片同步、結果頁與回放驗收 | 完成大型檔案分段續傳與裝置端清理 |
+| Flutter 整合 | 既有 REST upload | Pigeon typed bridge、進度、取消與結果事件已有真機紀錄 | 補單相機錄影與完整 Compare 真機驗收 |
+| 跳遠 | Python 正式分析 | LongJumpKit 核心以 Linux fixtures 通過 33 案整體比對 | 接入 iOS／Flutter、驗證實機影片並補沙痕分割 |
 
-現有 S0–S5 雖然已有實作，但仍有 crop warp、DarkPose、真實 fixture、裝置記憶體與效能等
-正式化 gate 未完成。因此狀態應定義為「2D module 已實作，尚未 production validated」，不能
-把它直接視為完整 Local pipeline 的完成基礎。
+現有 S0–S5 已在真機跑通。發布前仍需完成 crop warp、DarkPose 真實 fixtures、裝置記憶體與效能驗收。跳遠詳細狀態見[跳遠交接](../docs/longjump_on_device.md)。
 
 ## 4. 目標架構
 
@@ -275,10 +274,11 @@ analysis-result/
 ### V1 可用性限制
 
 - Local 只在 iOS、支援裝置、模型已就緒、儲存空間足夠時可選。
-- Local V1 只開放「一次選齊所有影片」；`upload_seperately_view.dart` 中既有跨時間／跨裝置
+- Upload All 的 Local V1 要求一次選齊所有影片。`upload_seperately_view.dart` 中既有跨時間／跨裝置
   補傳仍固定使用 Server。
-- Compare 與 Local 有相同輸入限制，因此 V1 也只開放於 Upload All。
-- 錄影頁完全不顯示 Local 選項，`record_camera_view.dart` 不接 `LocalAnalysisAdapter`。
+- Compare 仍只開放於 Upload All；Local 另開放單一 iPhone／單相機現場錄影。
+- 錄影頁在單一 iPhone／單相機房間顯示 Local 選項；多手機／多相機房間不開放 Local，
+  因為完整影片集合分散在不同裝置。
 - Local 失敗時顯示「重試 Local」或「切換 Server 重新分析」。正常 Local 完成同步會上傳
   原始影片與結果 bundle；切換 Server 屬於另一次運算，仍須再次確認，不能靜默啟動。
 
@@ -390,7 +390,8 @@ Compare 任一端失敗時另一端結果仍可讀取。
 
 - 完成必要 overlays、result bundle writer、artifact hash。
 - 完成 Local result ingestion 與大型 artifact 重試／續傳策略。
-- 在 Upload All 正式顯示 Server/Local/Compare 選項；Upload Separate 與 Record 保持 Server。
+- 在 Upload All 正式顯示 Server/Local/Compare 選項；單相機 Record 顯示 Server/Local；
+  Upload Separate 與多相機 Record 保持 Server。
 - 完成 ComparisonReport 產生、保存與開發用檢視頁。
 - 加入 retry local / switch to server 的明確 UX。
 
@@ -443,8 +444,8 @@ Compare 任一端失敗時另一端結果仍可讀取。
 2. Local 結果是否必須包含所有 overlay/PDF，或 V1 可先同步數值與必要回顧影片。**已確認**：
    依照本文件既有「本期目標」所列範圍即可（summary/metrics/angles/steps + 產品需要的
    overlay），不再額外收斂或放寬。
-3. Local 是否只支援 Upload All；本計畫建議是。**已確認採納**：Upload Separate 與錄影頁
-   這次維持 Server-only，不新增本機 session staging。
+3. Local 是否只支援 Upload All。**2026-10-19 更新**：Upload Separate 與多相機錄影維持
+   Server-only；單一 iPhone／單相機錄影接入既有 Local adapter 與本機 session staging。
 4. 模型採 App 內建或首次使用下載；本計畫建議大型 HRNet/MotionAGFormer 採版本化下載。
    **已確認採納**：HRNet/YOLO/MotionAGFormer 一律版本化下載，首次使用時抓取，App 本體
    維持小體積。
@@ -501,7 +502,7 @@ effective FPS、peak memory 與 thermal，再決定是否調整正式模型或 d
 - [x] **修改 repo：** 只更新本規劃書與執行紀錄。
 - [ ] 確認最低 iPhone/iOS、可接受時間、記憶體與磁碟上限——**暫緩**，待 Step 0 的 iPhone
       17 Release baseline 數據回來後再定。
-- [x] 確認 Local/Compare V1 只支援 Upload All。
+- [x] 確認 Compare V1 只支援 Upload All；Local 另支援單一 iPhone／單相機現場錄影。
 - [x] 確認 V1 必須輸出的 summary、圖表、CSV、PDF、overlay——維持本文件既有「本期目標」範圍。
 - [x] 確認 Compare 只在 internal/debug feature flag 顯示。
 - [x] 確認模型採版本化下載；Local 原始影片與 result bundle 一起同步供 RunSession 回放，
@@ -796,7 +797,8 @@ Local 分析並收到完成事件；先前 native event thread 問題亦已改�
       不呼叫 Server pipeline 重算。
 - [x] 失敗時提供 retry Local 或經確認後 switch Server。
 
-**完成條件：** 真機能完成一筆 Local RunSession；歷史頁可辨識 `compute_location=local`；錄影流程完全未改。
+**完成條件：** 真機能完成一筆 Local RunSession；歷史頁可辨識 `compute_location=local`；
+Upload All 的既有 Server 路徑不受影響。
 
 **完成條件：已達成（2026-10-08）。** Upload All 在
 `ENABLE_LOCAL_ANALYSIS=true` 時顯示 Server／Local 選項，預設仍為 Server；Compare 另由
@@ -806,11 +808,28 @@ Local 選檔使用 path-only staging（`withData: false`）；原生完成後將
 將影片保存到該 RunSession 的既有 `cam<N>.<ext>` 路徑供回放，但不啟動 Server pipeline。
 Local 同步失敗會保留裝置上的 bundle，並提供重試或經確認後切換 Server；切換 Server 是新的
 運算選擇，不能因 Local 失敗而自動觸發。歷史列表會以 backend 回傳的
-`computeLocations` 標示 `LOCAL`。Upload Separate 與 Record 沒有接入 analysis mode。
+`computeLocations` 標示 `LOCAL`。Upload Separate 與多相機 Record 沒有接入 analysis mode；
+2026-10-19 起單相機 Record 會把錄影檔 path 與錨點封裝成相同 `AnalysisRequest`，走既有 Local adapter。
 
-目前 frontend 38 個 tests、backend 34 個 tests 全數通過；Flutter analyzer 沒有 error/warning，
-另有 35 個既有 info 級 lint。使用者已在 Mac/iPhone 完成 Local 選檔、YOLO/HRNet 運算、bundle
-同步、影片回放與結果頁導覽驗收，並確認符合目前標準；錄影流程仍維持 Server-only。
+目前 frontend 54 個 tests、backend 38 個 tests 全數通過；Flutter analyzer 沒有 error/warning，
+另有 33 個既有 info 級 lint。使用者已在 Mac/iPhone 完成 Local 選檔、YOLO/HRNet 運算、bundle
+同步、影片回放與結果頁導覽驗收，並確認符合目前標準。單相機 Local 錄影已完成程式整合，
+仍待 Mac／iPhone 現場錄影真機驗收。
+
+**2026-10-20 現場錄影可靠性強化：** 錄影啟停失敗或逾時會退出等待並顯示可操作錯誤；相機錄製
+FPS 與 request FPS 共用同一設定；切換鏡頭、縮放或變更 FPS 會使舊錨點失效；Local bundle
+同步重試只重送既有 bundle，且同一 request 會沿用已建立的 RunSession；錄影 controller 在
+頁面切換後維持生命週期，明確離開房間或帳號重建時才取消；Local 同步完成後直接更新成功
+狀態，WebSocket `uploadComplete` 僅作為房間內其他裝置的 best-effort 通知。
+
+**2026-10-20 Local 同步持久化：** 建立 Local run 現在會送出 `requestId`；backend 依「目前使用者
+擁有的 runner + Local compute location + requestId」回放同一個 RunSession／AnalysisRun，因此
+client 在建立交易 commit 後遺失 response 也不會產生重複資料。原生完成後，frontend 會先把完整
+`AnalysisRequest`、bundle path 與已複製到 Application Support 的影片 path 寫入待同步工作；App
+重啟後會自動恢復既有 bundle 上傳，成功才清除工作，失敗／取消仍保留供 Retry。Dio multipart
+現在回報實際 sent/total bytes 到兩個 Local 進度畫面，取消與同步 timeout 會直接取消 HTTP request。
+這一層處理「整筆 multipart 可安全重送」；大型檔案的 chunk offset／跨 request 部分續傳仍屬
+Step 19，不能把整筆重試誤稱為 byte-range resumable upload。
 
 ### Step 14 — 跑通 2D Compare 垂直切片
 
@@ -1002,8 +1021,10 @@ pixel/homography 雙模式、跨相機 continuity、Butterworth 與 constant-acc
 
 - [ ] **修改 repo：** `runner-pose-ondevice`、backend、frontend。
 - [ ] 產生 V1 正式要求的 main/per-camera overlays、CSV/PDF 或其 canonical data source。
-- [ ] 完成大型 artifacts 的續傳、hash、retry 與清理。
-- [ ] Upload All 正式接 Server/Local/Compare；Upload Separate 與 Record 繼續 Server-only。
+- [ ] 完成大型 artifacts 的 chunk／byte-range 續傳與成功後裝置端 retention cleanup；目前已完成
+      request-level idempotency、跨 App 重啟待同步工作、整筆 retry、hash 驗證、進度與 HTTP cancel。
+- [ ] Upload All 正式接 Server/Local/Compare；Upload Separate 與多相機 Record 繼續 Server-only；
+      單相機 Record 已接入 Local 垂直流程。
 - [ ] 執行完整裝置矩陣、長影片 memory、thermal、低磁碟、background、取消與斷線測試。
 - [ ] 先 internal flag，再 device allowlist／比例發布；保留 Server fallback。
 

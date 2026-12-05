@@ -8,18 +8,25 @@ import RunnerPoseKit
 public actor RunnerPose2DAdapter: Analysis2DProcessing {
     private let config: Config
 
-    public init(config: Config = Config()) {
+    public init() {
+        var config = Config()
+        config.poseModelID = PoseModelCatalog.bundledLocalModelID
+        self.config = config
+    }
+
+    public init(config: Config) {
         self.config = config
     }
 
     public func process(request: AnalysisRequest) async throws -> Analysis2DResult {
+        let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
         let engine = try await RunnerPoseEngine(config: config)
         await engine.warmUp()
         let models = try RunnerPoseEngine.modelResources(for: config).map { resource in
             try ModelFingerprint.descriptor(
                 name: resource.name,
                 url: resource.url,
-                // UltralyticsYOLO picks its own compute units; only HRNet uses config's.
+                // UltralyticsYOLO picks its own compute units. The pose estimator uses the config.
                 computeUnits: resource.name == config.detectorModel.rawValue ? nil : config.computeUnits
             )
         }
@@ -88,7 +95,8 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
             diagnosticsJSON: diagnostics,
             perFrameDiagnosticsCSV: Data((perFrameLines.joined(separator: "\n") + "\n").utf8),
             overlayVideoURL: overlayURL,
-            models: models
+            models: models,
+            legIdentityDPEnabled: spec.legIdentityDPEnabled
         )
     }
 

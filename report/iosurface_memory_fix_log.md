@@ -1,6 +1,6 @@
 # IOSurface Memory Fix Log
 
-此文件記錄本次依據 `iosurface_memory_diagnosis.md` 所做的程式修改。目標是降低 Instruments 中 `VM: IOSurface Persistent` 暴增的風險，尤其是 full-size video `CVPixelBuffer` 被 stream queue 或 video writer queue 長時間持有的情況。
+此歷史紀錄說明依據 [IOSurface 診斷](../docs/iosurface_memory_diagnosis.md) 所做的程式修改。目標是降低 Instruments 中 `VM: IOSurface Persistent` 暴增的風險，尤其是 full-size video `CVPixelBuffer` 被 stream queue 或 video writer queue 長時間持有的情況。目前實作見[記憶體配置](../docs/memory_layout.md)。
 
 ## 修改目標
 

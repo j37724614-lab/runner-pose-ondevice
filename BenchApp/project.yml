@@ -18,10 +18,12 @@ targets:
     dependencies:
       - package: RunnerPoseKit
         product: RunnerPoseKit
+      - package: RunnerPoseKit
+        product: RunnerAnalysisKit
     info:
       path: BenchApp/Info.plist
       properties:
-        CFBundleDisplayName: HRNet Bench
+        CFBundleDisplayName: Runner Pose Bench
         UILaunchScreen: {}
         NSPhotoLibraryUsageDescription: "Pick a local video to benchmark on-device pose extraction. Nothing is uploaded."
         UIFileSharingEnabled: true

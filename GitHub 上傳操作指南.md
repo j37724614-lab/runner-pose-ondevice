@@ -175,6 +175,8 @@ git fetch origin <commit-sha>
 
 # 2026-10-06 Mac 開發指令複習
 
+> 以下是當日流程紀錄，包含當時的分支、路徑和 commit。現行專案驗證步驟見 [Mac／iOS 實機驗證](docs/mac_verification_commands.md)。
+
 這一節整理本次 Local 分析整合實際用到的指令。專案包含兩個 repository，執行 Git 指令前要先確認終端機位於正確資料夾。
 
 | Repository | Mac 路徑 | 使用分支 |

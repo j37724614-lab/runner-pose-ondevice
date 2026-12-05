@@ -1,8 +1,8 @@
 """Copy the phone-runnable pose model specs from the pipeline into the app's resources.
 
 The pipeline (core/pose_models/specs/) is the source of truth. A spec is copied when it has a
-`coreml` section and is not a template. Each one is validated with the pipeline's own parser
-first.
+`coreml` section and is not a template. When only the iOS copy has a `coreml` section, keep it and
+refresh the shared fields from the Server spec. Validate each result with the pipeline parser.
 
     python scripts/pose_models/sync_pose_specs.py           # copy
     python scripts/pose_models/sync_pose_specs.py --check   # exit 1 if the bundled copies differ
@@ -24,8 +24,30 @@ def phone_specs() -> dict[str, str]:
     for path in sorted(pipeline_spec_dir().glob("*.json")):
         text = path.read_text(encoding="utf-8")
         spec = parse_spec(json.loads(text), source=str(path))
-        if spec.raw.get("coreml") is not None and spec.status != "template":
+        if spec.status == "template":
+            continue
+        if spec.raw.get("coreml") is not None:
             wanted[path.name] = text
+            continue
+        bundled_path = BUNDLED_SPEC_DIR / path.name
+        if bundled_path.is_file():
+            local_text = bundled_path.read_text(encoding="utf-8")
+            local = json.loads(local_text)
+            if local.get("coreml") is None:
+                continue
+            if local.get("server", {}).get("weights_sha256") != spec.raw["server"].get(
+                "weights_sha256"
+            ):
+                raise ValueError(
+                    f"{spec.id}: Server weights changed; reconvert the Core ML package"
+                )
+            merged = spec.raw
+            merged["coreml"] = local["coreml"]
+            merged["input"]["normalization"]["embedded_in_model"] = True
+            parse_spec(merged, source=str(bundled_path))
+            wanted[path.name] = (
+                local_text if merged == local else json.dumps(merged, indent=2) + "\n"
+            )
     return wanted
 
 

@@ -16,10 +16,8 @@ public enum PoseModelOutput {
 /// One 2D pose model that turns a person crop into a raw output.
 ///
 /// The crop must be `spec.input.width` × `spec.input.height`, in the model's colour order.
-/// Implementations:
-///   - `HRNetRunner` (heatmap) — the production model;
-///   - a generic Core ML runner driven only by the spec (input/output names from
-///     `spec.coreml`) is the next step for RTMPose. TODO(mac): write and test it on device.
+/// HRNet uses its reusable heatmap runner. RTMPose uses the SimCC runner and
+/// takes the input and output feature names from `spec.coreml`.
 protocol PoseEstimator: AnyObject {
     /// Spec id of the model this estimator runs.
     var modelID: String { get }
@@ -29,7 +27,7 @@ protocol PoseEstimator: AnyObject {
 }
 
 /// One decoded keypoint in the model's native order, in original-frame pixels.
-/// A keypoint the model did not find has non-finite x/y and score <= 0.
+/// A non-positive score marks a keypoint the model did not find.
 public struct NativeKeypoint: Sendable, Equatable {
     public var x: Double
     public var y: Double

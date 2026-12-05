@@ -1,7 +1,13 @@
-# performance.md — template
+# RunnerPoseKit 效能紀錄
 
 Fill from `bench_delta.py` output + `BenchResultStore` export (規劃書 §04 / §06 / §09).
 Format follows `ultralytics/yolo-ios-app` `docs/performance.md`.
+
+## iPhone 17 Debug 參考
+
+2026-10-04 的三筆 YOLO26L／cadence 1／Debug 量測平均 18.149 FPS、26.449 秒、峰值記憶體 292.712 MB。最高一筆為 337.909 MB，三次 thermal 均維持 nominal。此批資料缺完整電量差與 Release 基準。輸入影片細節和原始條件見[執行紀錄](local_pipeline_execution_log.md#iphone-benchapp-暫定-baselinedebug--yolo26l)。
+
+以下表格保留給 Release 同影片與同裝置量測。驗收欄為 v0.2 2D 規劃門檻。
 
 ## Device inventory
 

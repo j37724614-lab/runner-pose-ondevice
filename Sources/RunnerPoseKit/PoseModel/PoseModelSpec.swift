@@ -5,7 +5,7 @@ import Foundation
 /// The format is shared with the server: runner-analysis-pipeline
 /// `core/pose_models/spec.py` defines and validates it, and
 /// `docs/developer/pose_model_spec.md` documents it. This file reads the subset the phone
-/// needs (the `server` section is ignored). Bundled specs live in
+/// needs, including the model's leg-identity policy. Bundled specs live in
 /// `Resources/PoseModels/` and are copied from the pipeline by
 /// `scripts/pose_models/sync_pose_specs.py` — edit them there, not here.
 ///
@@ -118,10 +118,19 @@ public struct PoseModelSpec: Decodable, Sendable, Equatable {
     public var output: Output
     public var decoder: DecoderName
     public var coreml: CoreMLSection?
+    public var legIdentityDPEnabled: Bool
+
+    private struct ServerPolicy: Decodable {
+        var legIdentityDPEnabled: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case legIdentityDPEnabled = "leg_identity_dp_enabled"
+        }
+    }
 
     enum CodingKeys: String, CodingKey {
         case specVersion = "spec_version"
-        case id, aliases, family, status, keypoints, input, output, decoder, coreml
+        case id, aliases, family, status, keypoints, input, output, decoder, coreml, server
     }
 
     public init(from decoder: Decoder) throws {
@@ -136,6 +145,7 @@ public struct PoseModelSpec: Decodable, Sendable, Equatable {
         output = try c.decode(Output.self, forKey: .output)
         self.decoder = try c.decode(DecoderName.self, forKey: .decoder)
         coreml = try c.decodeIfPresent(CoreMLSection.self, forKey: .coreml)
+        legIdentityDPEnabled = try c.decodeIfPresent(ServerPolicy.self, forKey: .server)?.legIdentityDPEnabled ?? true
     }
 
     /// Every name the spec answers to.

@@ -2,6 +2,29 @@
 
 > 2026-11-19 建立
 
+## 正式伺服器 Mix B
+
+正式 backend 指定 `halpe26_mixb`，使用 RTMPose-L Halpe26 的 Mix B epoch 12。Core ML 移植讀取同一份模型規格，輸出 `simcc_x [1,26,576]` 與 `simcc_y [1,26,768]`，再映射到 WholeBody23，保留六個腳部關節。Mix B 的 Local gait 保留模型輸出的左右腿標示，與 Server 的關閉交換設定一致。
+
+先用 pipeline 的 MMPose 環境，依下方 TorchScript 範例從這兩個檔案追蹤模型。輸入大小使用寬 288、高 384。
+
+- Config `data/runner_wholebody23/halpe26_finetune/work_dirs/mix_b/rtmpose_l_halpe26_384x288_mix_b.py`
+- Checkpoint `data/runner_wholebody23/halpe26_finetune/work_dirs/mix_b/epoch_12.pth`
+
+在本 repo 根目錄，以安裝 PyTorch 和 coremltools 的環境執行。 `--spec` 保留正式模型的關節名稱與前後處理契約。
+
+```bash
+python scripts/pose_models/convert_rtmpose_to_coreml.py \
+  --torchscript /path/to/mixb.pt \
+  --spec ../runner-analysis-pipeline/core/pose_models/specs/rtmpose_l_halpe26_mixb.json \
+  --out-dir models/coreml
+scripts/fetch_models.sh --pose-model mixb --scales l
+```
+
+2026-12-05 在 Linux 轉出約 54 MiB 的 FP16 套件。重建的 TorchScript 與 SHA-256 相符的正式 FP32 ONNX 使用三組合成輸入及七組影片裁切輸入，SimCC 最大絕對差約 `5.63e-6`，argmax 全部一致。這項結果驗證轉檔前的模型來源。Mac／iPhone 仍需執行 Core ML 推論，核對關節、低信心點、FPS 與 peak memory。用相同影片測 Compare 時，也要記錄 Server 與 Local 選框及下游後處理的差異。
+
+模型套件不隨 Git 傳輸。若在 Linux 轉出，複製 `models/coreml/rtmpose_l_halpe26_mixb.mlpackage` 到 Mac 同一路徑後，再執行 staging 和 iOS build。Local manifest 的 `engine.models` 應列出 `rtmpose_l_halpe26_mixb` 與實際模型 hash。
+
 ## 用途
 
 手機端的 2D 模型以後可能從 HRNet 換成別的模型，例如 RTMPose（SimCC 類）。為了讓換模型時不必改 pipeline，每個模型用一份 **pose model spec**（JSON 描述檔）說明：
@@ -28,7 +51,7 @@
 - fixture 的期望值和另外重寫的 Swift 解碼規則逐值一致；
 - `sync_pose_specs.py --check` 通過。
 
-Swift 端（`PoseModel/` 和兩個測試檔）**還沒在 Mac 上編譯**，見最後一節。
+截至 2026-12-05，Mix B 已接上 iOS 的模型介面。Swift 與 Core ML 的 Apple 平台實測仍待驗收。
 
 ## 加一個 RTMPose 模型的步驟
 
@@ -40,6 +63,7 @@ Swift 端（`PoseModel/` 和兩個測試檔）**還沒在 Mac 上編譯**，見�
 
    model = init_model(CONFIG, CHECKPOINT, device="cpu").eval()
 
+
    class SimCCOnly(torch.nn.Module):
        def __init__(self, m):
            super().__init__()
@@ -47,6 +71,7 @@ Swift 端（`PoseModel/` 和兩個測試檔）**還沒在 Mac 上編譯**，見�
 
        def forward(self, x):
            return self.m.head.forward(self.m.extract_feat(x))  # (simcc_x, simcc_y)
+
 
    W, H = 192, 256  # 照 config 的 input_size
    torch.jit.trace(SimCCOnly(model), torch.randn(1, 3, H, W)).save("rtmpose.torchscript.pt")
@@ -79,15 +104,13 @@ Swift 端（`PoseModel/` 和兩個測試檔）**還沒在 Mac 上編譯**，見�
 | 型別 | 檔案 | 做什麼 |
 |---|---|---|
 | `PoseModelSpec` | `PoseModel/PoseModelSpec.swift` | 讀取和驗證描述檔；`canonicalIndices`、`missingJoints`；`require(_:for:)` 用來檢查跳遠需要的腳部關節 |
-| `PoseEstimator`（protocol） | `PoseModel/PoseEstimator.swift` | 輸入 crop，輸出 `PoseModelOutput`（`.heatmap` 或 `.simcc`）。`HRNetRunner` 已經實作（`HRNetRunner+PoseEstimator.swift`） |
-| `KeypointDecoder`（protocol） | `PoseModel/KeypointDecoders.swift` | `DarkHeatmapKeypointDecoder` 包住現有的 `HeatmapDecoder`；`SimCCKeypointDecoder` 是新的 |
+| `PoseEstimator`（protocol） | `PoseModel/PoseEstimator.swift` | 輸入 crop，輸出 `PoseModelOutput`。HRNet 和 SimCC 的實作分別放在 `PoseModel/HRNet/` 和 `PoseModel/SimCC/` |
+| `KeypointDecoder`（protocol） | `PoseModel/PoseEstimator.swift` | 解碼模型原始輸出。HRNet 使用 `HeatmapDecoder`，SimCC 使用 `SimCCKeypointDecoder` |
 | `CanonicalJoints.map` | `PoseModel/PoseEstimator.swift` | 原生關節轉成標準 23 點；模型沒有的關節填 NaN、分數 0 |
 | `PoseModelCatalog` | `PoseModel/PoseModelCatalog.swift` | 找出 App 內附的描述檔，並依描述檔建立對應的解碼器 |
 
-## 還沒做、要在 Mac 上完成的（TODO(mac)）
+## Mac 驗收
 
-1. **編譯和測試：** `swift build`、`swift test`，新的測試是 `PoseModelSpecTests`、`SimCCDecoderTests`。這些 Swift 是在 Linux 上寫的，沒有編譯過。
-2. **接上 pipeline：** `RunnerPoseEngine`／`PosePipeline` 目前還是直接建立 `HRNetRunner` 和 `HeatmapDecoder`。要改成依描述檔：`PoseModelCatalog.runnableSpec` → estimator 加 decoder → `CanonicalJoints.map`；`CropWarp` 的尺寸也改成讀 `spec.input`。這一步刻意延後，因為 `PosePipeline.swift`、`HeatmapDecoder.swift` 還有 2026-10-20 尚未 commit 的修改，等那些先 commit，兩邊才不會衝突。
-3. **通用的 Core ML 執行器：** 一個只靠描述檔（輸入和輸出名稱）就能跑任何 SimCC 或 heatmap 模型的 `PoseEstimator`。HRNet 目前用的是自己的 `HRNetRunner`。
-4. **確認 crop 幾何：** RTMPose 訓練時，人框是依「輸入的長寬比」補齊，並放大 1.25 倍。手機的 `Geometry.boxToCenterScale` 沿用了 HRNet 的寫法（open issues 裡的 aspect ratio quirk）。換成 RTMPose 前，要先確認裁切方式跟訓練時一致，否則關節會有系統性偏移。
-5. **Flutter 外掛：** `PoseModelCatalog` 用的是 `Bundle.module`，從 Flutter 外掛使用時，資源可能在別的 bundle 裡，要比照 `ModelResources.locate` 的搜尋方式。
+1. 執行 `swift build`、`swift test`，包含 `PoseModelSpecTests`、`SimCCDecoderTests` 和 gait 測試。
+2. 用相同圖像與 bbox 比對 Mac Core ML／Server 的裁切、SimCC 峰值與 23 點原圖座標。
+3. 在 iPhone 從 Flutter Local 入口跑一部影片，確認模型及描述檔能從 CocoaPods 資源包載入。

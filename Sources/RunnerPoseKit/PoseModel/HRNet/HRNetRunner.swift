@@ -13,12 +13,15 @@ import Foundation
 ///   - `computeUnits` from `Config` (default `.cpuAndNeuralEngine`)
 ///   - `MLPredictionOptions.outputBackings` reuses one heatmap buffer across frames
 ///   - `warmUp()` runs one dummy predict so the first real frame is not an outlier
-final class HRNetRunner {
+final class HRNetRunner: PoseEstimator {
     let config: Config
     private let model: MLModel
     private let heatmapShape: [NSNumber]
     private var reusableOutput: MLMultiArray
     private(set) var loadSeconds: TimeInterval = 0
+
+    static let modelID = "hrnet_w48_wholebody23"
+    var modelID: String { Self.modelID }
 
     /// Basename of the bundled model (no extension).
     static let resourceName = "HRNetRunnerWholeBody23"
@@ -76,8 +79,12 @@ final class HRNetRunner {
         DebugLog.mark("HRNet warmUp: end")
     }
 
-    /// Run one crop. Returns the (reused) heatmap MultiArray — consume it before the next call.
-    func predict(crop: CVPixelBuffer) throws -> MLMultiArray {
+    func predictOutput(crop: CVPixelBuffer) throws -> PoseModelOutput {
+        .heatmap(try predict(crop: crop))
+    }
+
+    /// Run one crop. The caller consumes the reused heatmap before the next prediction.
+    private func predict(crop: CVPixelBuffer) throws -> MLMultiArray {
         let start = Date()
         DebugLog.mark("HRNet predict: begin")
         let input = try MLDictionaryFeatureProvider(dictionary: ["person_crop": MLFeatureValue(pixelBuffer: crop)])

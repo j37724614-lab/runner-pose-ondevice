@@ -18,6 +18,7 @@ public struct BenchReport: Codable, Sendable, Identifiable {
 
     public struct Conditions: Codable, Sendable {
         public var detectorModel: String
+        public var poseModelID: String? = nil
         public var detectorCadence: Int
         public var computeUnits: String
         public var maxInFlight: Int
@@ -32,6 +33,11 @@ public struct BenchReport: Codable, Sendable, Identifiable {
         public var implementationVariant: String // "naive" / "optimized" / custom
         public var runIndex: Int
         public var warmupRuns: Int
+
+        /// Reports written before pose model provenance always used the HRNet baseline.
+        public var resolvedPoseModelID: String {
+            poseModelID ?? PoseModelCatalog.defaultModelID
+        }
     }
 
     public struct Totals: Codable, Sendable {
@@ -79,6 +85,7 @@ public struct PerFrameRow: Sendable {
     public var decodeMs: Double
     public var detectMs: Double
     public var warpMs: Double
+    /// 2D inference time. The property and CSV column retain their historical names.
     public var hrnetMs: Double
     public var postprocMs: Double
     public var thermalState: String

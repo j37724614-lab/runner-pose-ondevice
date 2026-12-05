@@ -48,6 +48,7 @@ public struct PipelineProgress: Sendable {
 public struct Config: Sendable {
     // ---- Core ML ----
     public var computeUnits: MLComputeUnits = .cpuAndNeuralEngine
+    public var poseModelID: String = PoseModelCatalog.defaultModelID
 
     // ---- detector (S0 + S2) ----
     public var detectorModel: DetectorModel = .yolo26l
@@ -81,9 +82,9 @@ public struct Config: Sendable {
     public var trackerMaxCenterDistanceRatio: Double = 0.25
     /// Weight of the current detector-box centre in the HRNet crop EMA.
     public var poseCropCenterAlpha: Double = 0.70
-    /// Per-frame decay applied when the detector box becomes smaller.
+    /// Per-frame decay applied when the HRNet detector box becomes smaller.
     public var poseCropShrinkRetention: Double = 0.90
-    /// Padding applied after temporal stabilization and aspect correction.
+    /// HRNet padding after temporal stabilization and aspect correction.
     public var poseCropSafetyScale: Double = 1.25
     /// Calibration track corridor in oriented source-video pixel coordinates.
     /// Matches Server projection semantics, including start/end roll margins.

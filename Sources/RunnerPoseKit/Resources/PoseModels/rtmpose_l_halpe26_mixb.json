@@ -1,0 +1,88 @@
+{
+  "spec_version": 1,
+  "id": "rtmpose_l_halpe26_mixb",
+  "aliases": [
+    "halpe26_mixb"
+  ],
+  "family": "rtmpose",
+  "status": "production",
+  "description": "RTMPose-L Halpe26 mix B epoch 12. Fine-tuned on COCO-WholeBody and Jump-Broadcast long/triple jump. TensorRT FP16, with both leg-identity swap passes disabled.",
+  "keypoints": {
+    "canonical": "wholebody23",
+    "count": 26,
+    "names": [
+      "nose",
+      "left_eye",
+      "right_eye",
+      "left_ear",
+      "right_ear",
+      "left_shoulder",
+      "right_shoulder",
+      "left_elbow",
+      "right_elbow",
+      "left_wrist",
+      "right_wrist",
+      "left_hip",
+      "right_hip",
+      "left_knee",
+      "right_knee",
+      "left_ankle",
+      "right_ankle",
+      "head",
+      "neck",
+      "hip",
+      "left_big_toe",
+      "right_big_toe",
+      "left_small_toe",
+      "right_small_toe",
+      "left_heel",
+      "right_heel"
+    ]
+  },
+  "input": {
+    "width": 288,
+    "height": 384,
+    "color_order": "RGB",
+    "bbox_padding": 1.25,
+    "normalization": {
+      "embedded_in_model": true,
+      "mean": [
+        123.675,
+        116.28,
+        103.53
+      ],
+      "std": [
+        58.395,
+        57.12,
+        57.375
+      ]
+    }
+  },
+  "output": {
+    "kind": "simcc",
+    "simcc": {
+      "split_ratio": 2.0
+    }
+  },
+  "decoder": "simcc_argmax",
+  "server": {
+    "runner": "rtmpose_trt",
+    "leg_identity_dp_enabled": false,
+    "checkpoint": "data/runner_wholebody23/halpe26_finetune/work_dirs/mix_b/epoch_12.pth",
+    "weights": "data/runner_wholebody23/halpe26_finetune/export/mixB/fp32.onnx",
+    "weights_sha256": "31275b5883c5624c3083a4c8984578d1e8b7171ce74b40e2a163f5e7e546ca13",
+    "fp16_onnx": "data/runner_wholebody23/halpe26_finetune/export/mixB/fp16.onnx",
+    "trt_engine": "models/trt/rtmpose_l_halpe26_mixb_fp16_384x288.engine"
+  },
+  "coreml": {
+    "package": "rtmpose_l_halpe26_mixb.mlpackage",
+    "input_name": "person_crop",
+    "output_names": {
+      "simcc_x": "simcc_x",
+      "simcc_y": "simcc_y"
+    },
+    "compute_precision": "float16",
+    "converter": "runner-pose-ondevice: scripts/pose_models/convert_rtmpose_to_coreml.py",
+    "source_sha256": "8f4b1ecf440c7901af8a9a11c09a9ee4687ac06828480234fd83b807f3ad1bf6"
+  }
+}

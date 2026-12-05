@@ -1,6 +1,6 @@
-# Test fixtures (not in git)
+# RunnerPoseKit test fixtures
 
-Generated on the machine with a working `runner-analysis-pipeline` + its torch/HRNet env:
+The SimCC fixture is tracked under `simcc/`. Generate real HRNet fixtures on a machine with a working `runner-analysis-pipeline` and its PyTorch/HRNet environment.
 
 ```bash
 cd runner-pose-ondevice
@@ -21,8 +21,6 @@ Each fixture `<name>` is:
 | `<name>.keypoints.json` | expected `23 × [x, y, score]` in **original frame pixels** (`get_final_preds_dark`) |
 | `manifest.json` | list of fixtures |
 
-`GeometryParityTests` and `DarkPoseParityTests` **skip themselves** (with a printed
-note) when this folder is empty, so `swift test` is green before fixtures exist —
-but the P1 acceptance gate is these tests passing (規劃書 §05 P1).
+Geometry and DarkPose parity checks that require real HRNet fixtures are bypassed when there are no `*.geometry.json` fixture cases. Check the test output to confirm that the cases ran when reporting parity.
 
 Acceptance: `DarkPoseParityTests` per-joint error < **0.5 px** vs these fixtures.

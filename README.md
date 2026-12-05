@@ -1,91 +1,57 @@
 # runner-pose-ondevice
 
-On-device 2D runner-pose extraction for iOS. Takes a local video, runs the trained
-**HRNet-W48 wholebody-23** Core ML model on the phone (ANE / GPU / CPU), and emits
-per-frame 23-point skeletons — the video never leaves the device.
+在 iPhone 上分析跑步影片的 Swift 套件。使用 YOLO26 找到跑者，以 2D 姿態模型輸出 WholeBody23 骨架，並可接續計算 3D 姿態、關節角度、速度與步態。Local 建置若包含 Server 的 RTMPose-L Halpe26 Mix B，會優先載入該模型。主 App 的 Local 模式在分析完成後會同步原始影片與結果，供歷史紀錄和回放使用。
 
-This is the **first production component** of the on-device migration: it replaces the
-"upload video → server HRNet" leg of the current pipeline. The rest (3D lifting, gait,
-overlay) stays on the server for now and receives only keypoints.
+## 目前進度
 
-Full design: **[docs/PLAN.md](docs/PLAN.md)** (規劃書 v0.2). Section numbers below (§NN)
-refer to it.
-
----
-
-## Status
-
-Scaffold. Written on Linux; **not yet compiled**. Swift is a complete skeleton with the
-numeric algorithms ported from the Python pipeline and marked `// TODO(mac):` where a
-device API or a value needs verification in Xcode. `scripts/` is runnable on Linux now.
-
-| Part | State |
+| 元件 | 狀態 |
 |---|---|
-| `scripts/` (Python tooling) | runnable on Linux; test target for prescan / accuracy parity |
-| `Sources/RunnerPoseKit/` | full skeleton, algorithm ports done, unbuilt |
-| `Tests/RunnerPoseKitTests/` | parity-test structure, needs fixtures + a Mac |
-| `BenchApp/` | SwiftUI sources, needs an Xcode project (`xcodegen` or manual) |
-| `flutter/runner_pose/` | plugin skeleton (P5) |
+| `RunnerPoseKit` | HRNet 基準已在 iPhone 跑通。Server 的 Mix B 已轉 Core ML 並接入 Local，待 Mac／iPhone 推論與數值驗收。 |
+| `RunnerAnalysisKit` | 單影片 Local 選檔、分析、同步與結果頁有真機驗收紀錄。3D Core ML 推論已在真機執行，速度與步態已實作並輸出成果檔，仍待同輸入 Server 比對。 |
+| Flutter iOS plugin | 主 App 使用 Pigeon 型別化 `RunnerAnalysis` API，傳遞檔案路徑、分析結果路徑、進度和取消。 |
+| `LongJumpKit` | 純 Swift 跳遠核心已完成。2026-12-05 在 Linux 重跑 53 項測試，含 33 案完整 Server 結果重播。App 接線與手機沙痕分割待完成。 |
+| BenchApp | 原生 2D benchmark 與 Local bundle 驗證工具。效能紀錄目前以既有 Debug 真機資料為主。 |
 
----
+## Mac 與 iOS
 
-## Machines
-
-| Machine | Path | What runs here |
-|---|---|---|
-| **Mac** (Xcode 15, iOS 16 SDK) | e.g. `~/Developer/runner-pose-ondevice` | everything: `RunnerPoseKit`, `BenchApp`, tests, on-device benchmarks |
-| **Linux** `catslab` | `/home/jeter/runner-pose-ondevice` | `scripts/` + `testdata/` only; `RunnerPoseKit/` does not build here |
-
-Same git remote both sides.
-
----
-
-## First run on the Mac
+使用 Xcode，套件宣告 iOS 16／macOS 13 為最低部署版本。先準備 Core ML 模型，再測試 Swift 套件。
 
 ```bash
-# 1. models (see Sources/RunnerPoseKit/Resources/README.md)
-#    - HRNetRunnerWholeBody23.mlpackage        (from runner-analysis-pipeline)
-#    - yolo26n/s/m/l.mlpackage                 (from ultralytics/yolo-ios-app v8.3.0 release)
-
-# 2. build the package
+scripts/fetch_models.sh --scales l
 swift build
-
-# 3. run the parity tests (needs Fixtures/, see Tests/README.md)
 swift test
-
-# 4. BenchApp: generate the Xcode project, then run on a device
-#    (Release build — Debug hides real ANE latency; 規劃書 §07)
 ```
 
-## First run on Linux (tooling)
+上述指令準備 HRNet 基準。建置 Mix B 時，將已轉出的 `rtmpose_l_halpe26_mixb.mlpackage` 放入 `models/coreml/`，再執行 `scripts/fetch_models.sh --pose-model mixb --scales l`。比較偵測器時可指定 `--scales l x`。實機效能使用 [BenchApp](BenchApp/README.md) 的 Release 組態量測。模型資源與來源見[模型說明](models/README.md)。
+
+## Linux
+
+`Package.swift` 在 Linux 只提供不依賴 Apple SDK 的 `LongJumpKit`。可用 Docker 執行測試。
 
 ```bash
-cd /home/jeter/runner-pose-ondevice
-python -m venv .venv && . .venv/bin/activate
-pip install -r scripts/requirements.txt
-
-# produce the S0 parity baseline for each candidate detector scale
-python scripts/make_prescan_reference.py \
-  --videos testdata/videos --scales n s m l --out testdata/prescan_reference
-
-# desktop ground-truth keypoints for the accuracy comparison (§07)
-python scripts/make_ground_truth.py --help
-python scripts/compare_accuracy.py --help
+scripts/longjump/swift_linux.sh test -c release -Xswiftc -enable-testing
 ```
 
----
+33 案的真實資料需另外放入 `testdata/longjump/` 或以 `LONGJUMP_FIXTURES` 指定。缺少資料時，相關測試會跳過。Linux 也能執行 `scripts/` 的模型轉換和測資工具。
 
-## Pipeline (規劃書 §03)
+## 文件
 
-```
-video ─▶ S0 PrescanFilter ─▶ [CMTimeRange]
-                              │  (only these frames continue)
-        S1 VideoFrameReader ─▶ S2 PersonDetector+Tracker+Gate ─▶ S3 CropWarp
-                                                                    │
-        S5 HeatmapDecoder ◀─ S4 HRNetRunner ◀───────────────────────┘
-                              │
-                              ▼
-                        AsyncThrowingStream<RunnerPose>
-```
+- [專案計畫](docs/PLAN.md)與[待驗證項目](docs/open_issues.md)
+- [管線與輸出](docs/current_pipeline.md)及[記憶體配置](docs/memory_layout.md)
+- [主 App 整合計畫](report/integration_guide.md)和 [Mac／實機驗證指令](docs/mac_verification_commands.md)
+- [跳遠分析、測試資料與接線](docs/longjump_on_device.md)
+- [效能量測](report/performance.md)及 [2D 模型替換工具](scripts/pose_models/README.md)
 
-S0 and S2 share one detector instance (`Config.detectorModel`, default `.yolo26l`).
+## 目錄分工
+
+| 路徑 | 內容 |
+|---|---|
+| `Sources/RunnerPoseKit/Pipeline/` | 共用的影片讀取、偵測、追蹤與逐幀分析 |
+| `Sources/RunnerPoseKit/PoseModel/` | 模型描述、選擇和共用介面。各模型的載入與解碼集中在 `HRNet/` 或 `SimCC/` |
+| `Sources/RunnerAnalysisKit/`、`Sources/LongJumpKit/` | Local 流程與結果契約、純 Swift 跳遠分析 |
+| `BenchApp/`、`flutter/runner_pose/` | 實機量測工具、Flutter 與 iOS 接線 |
+| `Tests/`、`testdata/` | 測試與可分享的小型 fixture 放 `Tests/`，大型影片和重播資料放 `testdata/` |
+| `models/`、`runs/` | 本機模型快取與測試匯出，Git 忽略。建置前把所選模型放進套件的 `Resources/` |
+| `docs/`、`report/` | 架構與操作說明放 `docs/`，量測和實作紀錄放 `report/` |
+
+新程式放在負責該行為的套件內，沿用既有資料契約和模型介面。工具路徑以 repo 為基準。相鄰的 Server pipeline checkout 若放在其他位置，可用 `RUNNER_ANALYSIS_PIPELINE_ROOT` 指定。

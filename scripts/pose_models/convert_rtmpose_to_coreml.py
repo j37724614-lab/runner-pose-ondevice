@@ -91,6 +91,11 @@ def parse_args() -> argparse.Namespace:
     source.add_argument("--self-test", action="store_true", help="convert a tiny random model")
     parser.add_argument("--id", default="rtmpose_selftest", help="spec id of the new model")
     parser.add_argument(
+        "--spec",
+        type=Path,
+        help="existing model spec to preserve native joint order and normalization",
+    )
+    parser.add_argument(
         "--input-size", type=int, nargs=2, metavar=("W", "H"), help="crop size (default: template)"
     )
     parser.add_argument("--split-ratio", type=float, help="SimCC split ratio (default: template)")
@@ -106,10 +111,13 @@ def main() -> None:
     import coremltools as ct
 
     spec_code = spec_module()
-    template = json.loads((pipeline_spec_dir() / TEMPLATE).read_text(encoding="utf-8"))
+    source_spec = args.spec or pipeline_spec_dir() / TEMPLATE
+    template = json.loads(source_spec.read_text(encoding="utf-8"))
+    model_id = template["id"] if args.spec else args.id
     width, height = args.input_size or (template["input"]["width"], template["input"]["height"])
     ratio = args.split_ratio or template["output"]["simcc"]["split_ratio"]
     norm = template["input"]["normalization"]
+    color_order = template["input"]["color_order"] if args.spec else args.color_order
 
     if args.self_test:
         torch.manual_seed(0)
@@ -126,6 +134,10 @@ def main() -> None:
         ref_x, ref_y = wrapped(example)
         tr_x, tr_y = traced(example)
     keypoints = int(ref_x.shape[1])
+    if args.spec and template["keypoints"]["count"] != keypoints:
+        sys.exit(
+            f"{model_id} spec expects {template['keypoints']['count']} keypoints, got {keypoints}"
+        )
     if ref_x.shape[2] != round(width * ratio) or ref_y.shape[2] != round(height * ratio):
         sys.exit(
             f"model output {tuple(ref_x.shape)}/{tuple(ref_y.shape)} does not match input "
@@ -134,16 +146,20 @@ def main() -> None:
     trace_error = float(max((ref_x - tr_x).abs().max(), (ref_y - tr_y).abs().max()))
 
     precision = ct.precision.FLOAT16 if args.precision == "float16" else ct.precision.FLOAT32
-    layout = ct.colorlayout.RGB if args.color_order == "RGB" else ct.colorlayout.BGR
+    layout = ct.colorlayout.RGB if color_order == "RGB" else ct.colorlayout.BGR
     mlmodel = ct.convert(
         traced,
         convert_to="mlprogram",
-        inputs=[ct.ImageType(name=INPUT_NAME, shape=(1, 3, height, width), scale=1.0, color_layout=layout)],
+        inputs=[
+            ct.ImageType(
+                name=INPUT_NAME, shape=(1, 3, height, width), scale=1.0, color_layout=layout
+            )
+        ],
         outputs=[ct.TensorType(name="simcc_x"), ct.TensorType(name="simcc_y")],
         minimum_deployment_target=getattr(ct.target, f"iOS{args.minimum_ios}"),
         compute_precision=precision,
     )
-    package_name = f"{args.id}.mlpackage"
+    package_name = f"{model_id}.mlpackage"
     args.out_dir.mkdir(parents=True, exist_ok=True)
     package_path = args.out_dir / package_name
     mlmodel.save(str(package_path))
@@ -163,25 +179,34 @@ def main() -> None:
         coreml_check = f"max abs error vs PyTorch {error:.4g}"
 
     spec = copy.deepcopy(template)
-    spec.update(
-        id=args.id,
-        status="experimental",
-        description=f"Converted from {source_desc} by convert_rtmpose_to_coreml.py.",
-    )
+    if not args.spec:
+        spec.update(
+            id=model_id,
+            status="experimental",
+            description=f"Converted from {source_desc} by convert_rtmpose_to_coreml.py.",
+        )
     spec["keypoints"]["count"] = keypoints
-    if keypoints < 23:
+    if not args.spec and keypoints < 23:
         sys.exit(
             f"model predicts {keypoints} keypoints; edit keypoints.to_canonical by hand for a "
             "layout other than COCO-WholeBody"
         )
-    spec["input"].update(width=width, height=height, color_order=args.color_order)
+    spec["input"].update(width=width, height=height, color_order=color_order)
+    spec["input"]["normalization"]["embedded_in_model"] = True
     spec["output"]["simcc"]["split_ratio"] = ratio
-    spec["coreml"].update(package=package_name, compute_precision=args.precision)
-    spec["coreml"]["converter"] = "runner-pose-ondevice: scripts/pose_models/convert_rtmpose_to_coreml.py"
+    spec["coreml"] = {
+        "package": package_name,
+        "input_name": INPUT_NAME,
+        "output_names": {"simcc_x": "simcc_x", "simcc_y": "simcc_y"},
+        "compute_precision": args.precision,
+    }
+    spec["coreml"]["converter"] = (
+        "runner-pose-ondevice: scripts/pose_models/convert_rtmpose_to_coreml.py"
+    )
     if source_sha:
         spec["coreml"]["source_sha256"] = source_sha
-    spec_code.parse_spec(spec, source=f"{args.id} (generated)")  # same rules as the pipeline
-    spec_path = args.out_dir / f"{args.id}.json"
+    spec_code.parse_spec(spec, source=f"{model_id} (generated)")  # same rules as the pipeline
+    spec_path = args.out_dir / f"{model_id}.json"
     spec_path.write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     report = {
@@ -200,7 +225,7 @@ def main() -> None:
         "package": str(package_path),
         "spec": str(spec_path),
     }
-    (args.out_dir / f"{args.id}.conversion.json").write_text(
+    (args.out_dir / f"{model_id}.conversion.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"
     )
     print(json.dumps(report, indent=2))

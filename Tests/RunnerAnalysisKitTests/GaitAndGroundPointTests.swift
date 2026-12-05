@@ -138,6 +138,16 @@ final class GaitAndGroundPointTests: XCTestCase {
 
         XCTAssertEqual(result.legIdentityFrames.first { $0.sourceFrame == 6 }?.swapped, true)
         XCTAssertEqual(result.legIdentityFrames.first { $0.sourceFrame == 6 }?.reason, .temporalDP)
+
+        let modelWithNativeLegIdentity = try ServerAlignedGaitProcessor().process(
+            pose2D: Analysis2DResult(frames: frames, durationSeconds: 0.2, legIdentityDPEnabled: false),
+            kinematics: nil,
+            request: request
+        )
+        let retained = try XCTUnwrap(modelWithNativeLegIdentity.legIdentityFrames.first { $0.sourceFrame == 6 })
+        XCTAssertFalse(retained.swapped)
+        XCTAssertEqual(retained.leftSource, .detectedLeft)
+        XCTAssertEqual(retained.rightSource, .detectedRight)
     }
 }
 
