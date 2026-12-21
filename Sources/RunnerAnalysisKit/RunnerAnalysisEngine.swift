@@ -186,9 +186,9 @@ public actor RunnerAnalysisEngine {
 
             resourceSampler.setStage(.pose2d)
             emit(event(.pose2d, .started))
-            let result2D: Analysis2DResult
+            let detected2D: Analysis2DResult
             do {
-                result2D = try await pose2D.process(request: request)
+                detected2D = try await pose2D.process(request: request)
             } catch is CancellationError {
                 throw RunnerAnalysisError.cancelled
             } catch {
@@ -197,17 +197,19 @@ public actor RunnerAnalysisEngine {
             try Task.checkCancellation()
             emit(event(.pose2d, .completed))
             defer {
-                if let overlayURL = result2D.overlayVideoURL {
+                if let overlayURL = detected2D.overlayVideoURL {
                     try? FileManager.default.removeItem(at: overlayURL)
                 }
             }
             stages.append(.init(
                 name: .pose2d,
                 status: .completed,
-                durationSeconds: result2D.durationSeconds
+                durationSeconds: detected2D.durationSeconds
             ))
             // Later stages measure along the same start -> end lines the 2D stage tracked with.
-            let stageRequest = request.turningAround(cameraIndices: result2D.reversedCameraIndices)
+            let stageRequest = request.turningAround(cameraIndices: detected2D.reversedCameraIndices)
+            // and, like Server, only analyse the frames between those lines.
+            let result2D = TrackedStretch.trimmed(detected2D, request: stageRequest)
 
             let result3D: Analysis3DResult?
             if let pose3D {
