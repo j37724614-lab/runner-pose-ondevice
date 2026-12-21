@@ -8,11 +8,13 @@
 # once on the Mac before `swift build` / opening BenchApp, or on Linux to refresh
 # the ./models staging copy.
 #
-#   scripts/fetch_models.sh                 # fetch/stage production YOLO26l
+#   scripts/fetch_models.sh                 # stage Mix B, MotionAGFormer and YOLO26l
 #   scripts/fetch_models.sh --no-stage      # only populate ./models/
 #   scripts/fetch_models.sh --scales l x    # explicitly stage these YOLO scales
-#   scripts/fetch_models.sh --pose-model mixb --scales l  # stage the local RTMPose Core ML package
-#   HRNET_SRC=/path/to/HRNetRunnerWholeBody23.mlpackage scripts/fetch_models.sh
+#
+# The 2D model is always RTMPose-L Halpe26 Mix B, the Server's checkpoint. It is
+# converted locally and copied to models/coreml/ first (scripts/pose_models/README.md).
+# HRNet is no longer staged; a staged copy left from an older run is removed.
 #
 set -euo pipefail
 
@@ -29,14 +31,6 @@ YOLO_BASE_URL="https://github.com/ultralytics/yolo-ios-app/releases/download/${Y
 # benchmark runs, but are never staged implicitly into the shipping app.
 YOLO_SCALES=(l)
 
-# HRNet is our own model. Resolution order:
-#   1. HRNET_URL=<...zip>            explicit override
-#   2. this repo's GitHub Release    (default — works on any fresh checkout)
-#   3. HRNET_SRC=<path to .mlpackage> local copy, e.g. a runner-analysis-pipeline checkout
-HRNET_RELEASE_TAG="${HRNET_RELEASE_TAG:-models-v1}"
-HRNET_URL="${HRNET_URL:-https://github.com/j37724614-lab/runner-pose-ondevice/releases/download/${HRNET_RELEASE_TAG}/HRNetRunnerWholeBody23.mlpackage.zip}"
-HRNET_SRC="${HRNET_SRC:-$SERVER_PIPELINE_ROOT/models/coreml/HRNetRunnerWholeBody23.mlpackage}"
-HRNET_JSON_SRC="${HRNET_JSON_SRC:-$SERVER_PIPELINE_ROOT/models/coreml/HRNetRunnerWholeBody23.conversion.json}"
 MOTIONAGFORMER_RELEASE_TAG="${MOTIONAGFORMER_RELEASE_TAG:-models-v2}"
 MOTIONAGFORMER_URL="${MOTIONAGFORMER_URL:-https://github.com/j37724614-lab/runner-pose-ondevice/releases/download/${MOTIONAGFORMER_RELEASE_TAG}/MotionAGFormerLarge243.mlpackage.zip}"
 MOTIONAGFORMER_SRC="${MOTIONAGFORMER_SRC:-$REPO_ROOT/report/motionagformer_coreml/large_h36m_fp32/model.mlpackage}"
@@ -45,21 +39,20 @@ MOTIONAGFORMER_SHA256="${MOTIONAGFORMER_SHA256:-552ea02e1227507d3a576c82a4b97496
 
 # ---- args -----------------------------------------------------------------
 STAGE=1
-POSE_MODEL=hrnet
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-stage) STAGE=0; shift ;;
     --scales) shift; YOLO_SCALES=(); while [[ $# -gt 0 && "$1" != --* ]]; do YOLO_SCALES+=("$1"); shift; done ;;
-    --pose-model) POSE_MODEL="${2:-}"; shift; if [[ $# -gt 0 ]]; then shift; fi ;;
+    # Older instructions pass --pose-model mixb; Mix B is the only 2D model now.
+    --pose-model)
+      if [[ "${2:-}" != mixb ]]; then
+        echo "invalid pose model: ${2:-} (only mixb is supported; HRNet was removed)" >&2; exit 2
+      fi
+      shift 2 ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
-
-case "$POSE_MODEL" in
-  hrnet|mixb) ;;
-  *) echo "invalid pose model: $POSE_MODEL (expected hrnet or mixb)" >&2; exit 2 ;;
-esac
 
 for scale in "${YOLO_SCALES[@]}"; do
   case "$scale" in
@@ -81,45 +74,12 @@ package_sha256() {
 
 mkdir -p "$MODELS_DIR/coreml" "$MODELS_DIR/yolo"
 
-# ---- HRNet-W48 wholebody-23 (S4, HRNetRunner.resourceName) ------------------
-HRNET_DST="$MODELS_DIR/coreml/HRNetRunnerWholeBody23.mlpackage"
+# ---- RTMPose-L Halpe26 Mix B (PoseModels/rtmpose_l_halpe26_mixb.json) -----
 MIXB_DST="$MODELS_DIR/coreml/rtmpose_l_halpe26_mixb.mlpackage"
-if [[ "$POSE_MODEL" == mixb ]]; then
-  if [[ ! -f "$MIXB_DST/Manifest.json" || ! -f "$MIXB_DST/Data/com.apple.CoreML/weights/weight.bin" ]]; then
-    warn "Mix B package missing or incomplete: $MIXB_DST"
-    warn "Convert the Server checkpoint first (scripts/pose_models/README.md)."
-    exit 1
-  fi
-  pose_package="$MIXB_DST"
-else
-  pose_package="$HRNET_DST"
-  hrnet_ok=0
-  if [[ -d "$HRNET_DST" ]]; then
-    log "HRNet: already present"
-    hrnet_ok=1
-  elif [[ -n "$HRNET_URL" ]]; then
-    log "HRNet: downloading $HRNET_URL"
-    tmp="$(mktemp -d)"
-    if curl -fL --progress-bar -o "$tmp/hrnet.zip" "$HRNET_URL"; then
-      rm -rf "$HRNET_DST"
-      unzip -q "$tmp/hrnet.zip" -d "$MODELS_DIR/coreml/"
-      hrnet_ok=1
-    else
-      warn "  download failed (Release not published yet?) — trying local copy"
-    fi
-    rm -rf "$tmp"
-  fi
-  if [[ "$hrnet_ok" -eq 0 && -d "$HRNET_SRC" ]]; then
-    log "HRNet: copying from $HRNET_SRC"
-    rm -rf "$HRNET_DST"
-    cp -R "$HRNET_SRC" "$HRNET_DST"
-    [[ -f "$HRNET_JSON_SRC" ]] && cp "$HRNET_JSON_SRC" "$MODELS_DIR/coreml/"
-    hrnet_ok=1
-  fi
-  if [[ "$hrnet_ok" -eq 0 ]]; then
-    warn "HRNet not obtained. Set HRNET_URL=<zip> or HRNET_SRC=<path to .mlpackage>"
-    warn "  (produced by runner-analysis-pipeline/scripts/tools/convert_hrnet_to_coreml.py)"
-  fi
+if [[ ! -f "$MIXB_DST/Manifest.json" || ! -f "$MIXB_DST/Data/com.apple.CoreML/weights/weight.bin" ]]; then
+  warn "Mix B package missing or incomplete: $MIXB_DST"
+  warn "Convert the Server checkpoint first (scripts/pose_models/README.md)."
+  exit 1
 fi
 
 # ---- MotionAGFormer large/H36M, fixed 243-frame Core ML package -----------
@@ -194,7 +154,7 @@ if [[ "$STAGE" -eq 1 ]]; then
   find "$RES_DIR" -maxdepth 1 -type d -name 'yolo26*.mlpackage' -exec rm -rf {} +
   rm -rf "$RES_DIR/HRNetRunnerWholeBody23.mlpackage"
   rm -rf "$RES_DIR/rtmpose_l_halpe26_mixb.mlpackage"
-  [[ -d "$pose_package" ]] && cp -R "$pose_package" "$RES_DIR/"
+  cp -R "$MIXB_DST" "$RES_DIR/"
   for s in "${YOLO_SCALES[@]}"; do
     src="$MODELS_DIR/yolo/yolo26${s}.mlpackage"
     [[ -d "$src" ]] && cp -R "$src" "$RES_DIR/"

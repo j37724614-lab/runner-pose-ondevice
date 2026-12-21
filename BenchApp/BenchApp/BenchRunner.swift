@@ -66,7 +66,7 @@ final class BenchRunner: ObservableObject {
     func config() -> Config {
         var c = Config()
         c.detectorModel = detector
-        c.poseModelID = PoseModelCatalog.bundledLocalModelID
+        c.poseModelID = PoseModelCatalog.serverModelID
         c.computeUnits = computeUnit.mlValue
         c.detectorCadence = detectorCadence
         c.maxInFlight = maxInFlight

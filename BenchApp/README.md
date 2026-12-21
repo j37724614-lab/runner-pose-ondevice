@@ -17,6 +17,6 @@ Xcode 專案和 `project.yml` 都從上一層的 `Package.swift` 引用 `RunnerP
 
 設定 development signing、選實機，並將 Run action 設為 Release。預設偵測器為 YOLO26L。比較 L／X 可先執行 `scripts/fetch_models.sh --scales l x`，再重建 App。只選已放入 app 資源的模型。 `maxInFlight` 與 variant 會寫入報告，目前推論逐幀循序執行。
 
-要量測 RTMPose Mix B，使用 `scripts/fetch_models.sh --pose-model mixb --scales l` 重新打包。BenchApp 的影片分析與假輸入測試會使用同一個 2D 模型設定，並在 benchmark 的 `conditions.poseModelID` 記錄模型。歷史統計會依 2D 模型分組。JSON 的 `hrnet` 與 CSV 的 `hrnet_ms` 保留為 2D 模型推論耗時欄位。
+2D 模型固定為 RTMPose Mix B。BenchApp 的影片分析與假輸入測試會使用同一個 2D 模型設定，並在 benchmark 的 `conditions.poseModelID` 記錄模型。歷史統計會依 2D 模型分組。JSON 的 `hrnet` 與 CSV 的 `hrnet_ms` 保留為 2D 模型推論耗時欄位。
 
 [Mac／實機驗證指令](../docs/mac_verification_commands.md) · [效能紀錄](../report/performance.md)

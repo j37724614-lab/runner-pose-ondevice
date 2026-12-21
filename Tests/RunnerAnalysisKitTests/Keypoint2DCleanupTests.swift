@@ -2,10 +2,10 @@ import XCTest
 @testable import RunnerAnalysisKit
 
 final class Keypoint2DCleanupTests: XCTestCase {
-    /// Server's `_smooth_and_constrain_2d` output for two iPad runs of one clip (Mix B and
-    /// HRNet 2D), dumped by scripts/parity/dump_keypoint_cleanup_fixture.py.
+    /// Server's `_smooth_and_constrain_2d` output for an iPad Mix B run, dumped by
+    /// scripts/parity/dump_keypoint_cleanup_fixture.py.
     func testMatchesServerCleanupOnRealIPadRuns() throws {
-        for name in ["ipad_mixb_24fps", "ipad_hrnet_24fps"] {
+        for name in ["ipad_mixb_24fps"] {
             let fixture = try loadFixture(name)
             let cleaned = Keypoint2DCleanup.clean(
                 points: fixture.points.map { $0.map { SIMD2($0[0], $0[1]) } },

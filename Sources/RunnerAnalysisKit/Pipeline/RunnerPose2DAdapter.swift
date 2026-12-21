@@ -10,7 +10,9 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
 
     public init() {
         var config = Config()
-        config.poseModelID = PoseModelCatalog.bundledLocalModelID
+        // Local analysis runs the Server's 2D model only. A build without the Mix B
+        // package fails with modelResourceMissing instead of quietly using another model.
+        config.poseModelID = PoseModelCatalog.serverModelID
         self.config = config
     }
 

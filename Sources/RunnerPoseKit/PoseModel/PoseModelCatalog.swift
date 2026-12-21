@@ -9,17 +9,6 @@ public enum PoseModelCatalog {
     public static let serverModelID = "rtmpose_l_halpe26_mixb"
     static let directory = "PoseModels"
 
-    /// Prefer the server checkpoint when it was staged for this build. Existing
-    /// HRNet-only installations continue to load the baseline model.
-    public static var bundledLocalModelID: String {
-        guard let spec = try? runnableSpec(named: serverModelID),
-              let features = spec.coreml,
-              ModelResources.exists(features.resourceName) else {
-            return defaultModelID
-        }
-        return serverModelID
-    }
-
     /// Every valid bundled spec.
     public static func all() throws -> [PoseModelSpec] {
         try specURLs().map { try PoseModelSpec.load(from: $0) }

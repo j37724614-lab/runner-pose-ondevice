@@ -6,20 +6,18 @@ README is tracked in git** — the model binaries are `.gitignore`d (規劃書 �
 Populate with:
 
 ```bash
-scripts/fetch_models.sh --scales l    # stage YOLO26L, HRNet and MotionAGFormer
+scripts/fetch_models.sh --scales l    # stage YOLO26L, Mix B and MotionAGFormer
 scripts/fetch_models.sh --scales l x  # include YOLO26X for a BenchApp comparison
 scripts/fetch_models.sh --scales l --no-stage   # only fill ./models/
-scripts/fetch_models.sh --pose-model mixb --scales l  # stage the locally converted Server 2D model
 ```
 
 ## Where the binaries live
 
 | model | hosted at | how `fetch_models.sh` gets it |
 |---|---|---|
-| HRNet | this repo's **GitHub Release** `models-v1`, asset `HRNetRunnerWholeBody23.mlpackage.zip` | download; falls back to `HRNET_SRC` (local pipeline) if the Release 404s |
 | YOLO26 | ultralytics/yolo-ios-app v8.3.0 release | download |
 | MotionAGFormer large/243 | this repo's **GitHub Release** `models-v2` (fp32; `models-v1` is the fp16 package that returns NaN on device), asset `MotionAGFormerLarge243.mlpackage.zip` | download and verify the package hash; falls back to local `MOTIONAGFORMER_SRC` |
-| RTMPose-L Halpe26 Mix B | local conversion of the Server's Mix B epoch 12 checkpoint | copy `rtmpose_l_halpe26_mixb.mlpackage` to `models/coreml/`, then select `--pose-model mixb` |
+| RTMPose-L Halpe26 Mix B | local conversion of the Server's Mix B epoch 12 checkpoint | copy `rtmpose_l_halpe26_mixb.mlpackage` to `models/coreml/`, the script stops if it is missing |
 
 To publish / refresh the model Release assets:
 
@@ -53,6 +51,6 @@ the runner in difficult frames. It is heavier on ANE, so the production default 
 - The **`.pt`** files and the **`.mlpackage`** files are different artifacts. `.pt` =
   PyTorch weights for the desktop parity scripts; `.mlpackage` = compiled Core ML for
   the phone. Do not feed one where the other is expected.
-- The script stages HRNet and YOLO into `Sources/RunnerPoseKit/Resources/` and MotionAGFormer into `Sources/RunnerAnalysisKit/Resources/`. SwiftPM copies each top-level resource separately to preserve the structure of each `.mlpackage`.
+- The script stages Mix B and YOLO into `Sources/RunnerPoseKit/Resources/` and MotionAGFormer into `Sources/RunnerAnalysisKit/Resources/`. SwiftPM copies each top-level resource separately to preserve the structure of each `.mlpackage`.
 - Use `--scales l` explicitly for a single-detector build. The staging change in the working tree clears older YOLO packages from the resource folder before copying the selected scales. Cached packages under `models/yolo/` remain available for later benchmarks.
-- `--pose-model` selects the 2D package staged into the app resources. The default `hrnet` keeps the known reference build available. Use `mixb` to exercise the Server checkpoint on-device. The generated package is local and needs to be copied to the Mac before building. See the [Mix B conversion and verification guide](../scripts/pose_models/README.md#正式伺服器-mix-b).
+- The 2D model is always Mix B; HRNet is no longer fetched or staged, and a staged copy from an older run is removed. `--pose-model mixb` is still accepted for older instructions. The converted package is local and needs to be copied to the Mac before building. See the [Mix B conversion and verification guide](../scripts/pose_models/README.md#正式伺服器-mix-b).

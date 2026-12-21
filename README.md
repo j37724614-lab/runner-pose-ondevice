@@ -22,7 +22,7 @@ swift build
 swift test
 ```
 
-上述指令準備 HRNet 基準。建置 Mix B 時，將已轉出的 `rtmpose_l_halpe26_mixb.mlpackage` 放入 `models/coreml/`，再執行 `scripts/fetch_models.sh --pose-model mixb --scales l`。比較偵測器時可指定 `--scales l x`。實機效能使用 [BenchApp](BenchApp/README.md) 的 Release 組態量測。模型資源與來源見[模型說明](models/README.md)。
+2D 模型只用 Server 的 RTMPose Mix B，不再打包 HRNet。執行前先把已轉出的 `rtmpose_l_halpe26_mixb.mlpackage` 放入 `models/coreml/`。比較偵測器時可指定 `--scales l x`。實機效能使用 [BenchApp](BenchApp/README.md) 的 Release 組態量測。模型資源與來源見[模型說明](models/README.md)。
 
 ## Linux
 

@@ -10,14 +10,17 @@ trap 'rm -rf "$TEST_ROOT"' EXIT
 
 mkdir -p \
   "$TEST_ROOT/scripts" \
-  "$TEST_ROOT/models/coreml/HRNetRunnerWholeBody23.mlpackage" \
+  "$TEST_ROOT/models/coreml/rtmpose_l_halpe26_mixb.mlpackage/Data/com.apple.CoreML/weights" \
+  "$TEST_ROOT/Sources/RunnerPoseKit/Resources/HRNetRunnerWholeBody23.mlpackage" \
   "$TEST_ROOT/models/coreml/MotionAGFormerLarge243.mlpackage" \
   "$TEST_ROOT/models/yolo/yolo26l.mlpackage" \
   "$TEST_ROOT/Sources/RunnerPoseKit/Resources/yolo26x.mlpackage" \
   "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources"
 
 cp "$SOURCE_ROOT/scripts/fetch_models.sh" "$TEST_ROOT/scripts/fetch_models.sh"
-printf 'hrnet' > "$TEST_ROOT/models/coreml/HRNetRunnerWholeBody23.mlpackage/model"
+printf 'manifest' > "$TEST_ROOT/models/coreml/rtmpose_l_halpe26_mixb.mlpackage/Manifest.json"
+printf 'weights' > "$TEST_ROOT/models/coreml/rtmpose_l_halpe26_mixb.mlpackage/Data/com.apple.CoreML/weights/weight.bin"
+printf 'old' > "$TEST_ROOT/Sources/RunnerPoseKit/Resources/HRNetRunnerWholeBody23.mlpackage/model"
 printf 'motion' > "$TEST_ROOT/models/coreml/MotionAGFormerLarge243.mlpackage/model"
 printf 'large' > "$TEST_ROOT/models/yolo/yolo26l.mlpackage/model"
 printf 'stale' > "$TEST_ROOT/Sources/RunnerPoseKit/Resources/yolo26x.mlpackage/model"
@@ -41,6 +44,7 @@ if [[ "$staged_yolo" != "yolo26l.mlpackage" ]]; then
   exit 1
 fi
 
-test -d "$TEST_ROOT/Sources/RunnerPoseKit/Resources/HRNetRunnerWholeBody23.mlpackage"
+test -d "$TEST_ROOT/Sources/RunnerPoseKit/Resources/rtmpose_l_halpe26_mixb.mlpackage"
+test ! -e "$TEST_ROOT/Sources/RunnerPoseKit/Resources/HRNetRunnerWholeBody23.mlpackage"
 test -d "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerLarge243.mlpackage"
-printf 'PASS: model staging contains only the selected YOLO scale\n'
+printf 'PASS: model staging contains Mix B and only the selected YOLO scale, and no HRNet\n'
