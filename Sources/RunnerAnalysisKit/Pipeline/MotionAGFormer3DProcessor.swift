@@ -1,5 +1,6 @@
 import CoreML
 import Foundation
+import RunnerPoseKit
 
 public protocol Analysis3DProcessing: Sendable {
     func process(pose2D: Analysis2DResult, request: AnalysisRequest) async throws -> Analysis3DResult
@@ -32,12 +33,8 @@ public actor CoreMLMotionAGFormerPredictor: MotionAGFormerPredicting {
         )
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
-        let compiledURL: URL
-        if modelURL.pathExtension == "mlmodelc" {
-            compiledURL = modelURL
-        } else {
-            compiledURL = try MLModel.compileModel(at: modelURL)
-        }
+        let compiledURL = try CompiledModelCache.url(for: modelURL)
+        AnalysisBreadcrumbs.mark("\(Self.resourceName) compiled copy ready: \(compiledURL.lastPathComponent)")
         mlModel = try MLModel(contentsOf: compiledURL, configuration: configuration)
     }
 

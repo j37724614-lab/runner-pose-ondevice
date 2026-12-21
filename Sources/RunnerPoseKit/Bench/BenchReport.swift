@@ -15,6 +15,9 @@ public struct BenchReport: Codable, Sendable, Identifiable {
     public var power: Power? = nil
     /// Optional path/URL to the per-frame CSV written alongside.
     public var perFrameCSVName: String?
+    /// True when the runner moved from the end line towards the start line, so tracking swapped
+    /// the two lines (see `RunDirection`). Optional so older reports stay decodable.
+    public var runReversed: Bool? = nil
 
     public struct Conditions: Codable, Sendable {
         public var detectorModel: String

@@ -206,13 +206,15 @@ public actor RunnerAnalysisEngine {
                 status: .completed,
                 durationSeconds: result2D.durationSeconds
             ))
+            // Later stages measure along the same start -> end lines the 2D stage tracked with.
+            let stageRequest = request.turningAround(cameraIndices: result2D.reversedCameraIndices)
 
             let result3D: Analysis3DResult?
             if let pose3D {
                 resourceSampler.setStage(.pose3d)
                 emit(event(.pose3d, .started))
                 do {
-                    result3D = try await pose3D.process(pose2D: result2D, request: request)
+                    result3D = try await pose3D.process(pose2D: result2D, request: stageRequest)
                 } catch is CancellationError {
                     throw RunnerAnalysisError.cancelled
                 } catch let error as RunnerAnalysisError {
@@ -239,7 +241,7 @@ public actor RunnerAnalysisEngine {
             emit(event(.speed, .started))
             let kinematicsResult: AnalysisKinematicsResult
             do {
-                kinematicsResult = try kinematics.process(pose2D: result2D, request: request)
+                kinematicsResult = try kinematics.process(pose2D: result2D, request: stageRequest)
             } catch let error as RunnerAnalysisError {
                 throw error
             } catch {
@@ -271,7 +273,7 @@ public actor RunnerAnalysisEngine {
                 gaitResult = try gait.process(
                     pose2D: result2D,
                     kinematics: storedKinematics,
-                    request: request
+                    request: stageRequest
                 )
             } catch let error as RunnerAnalysisError {
                 throw error
@@ -296,6 +298,12 @@ public actor RunnerAnalysisEngine {
             var warnings = (result3D?.warnings ?? [])
                 + kinematicsResult.warnings
                 + gaitResult.warnings
+            for cameraIndex in result2D.reversedCameraIndices.sorted() {
+                warnings.append(
+                    "Camera \(cameraIndex): the runner moves from the clicked end line towards the start line; "
+                        + "the start and end lines were swapped."
+                )
+            }
             if result3D == nil {
                 warnings.append("MotionAGFormer 3D and angles are unavailable because the model is not bundled.")
             }

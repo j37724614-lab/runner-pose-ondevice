@@ -34,13 +34,26 @@ struct PosePipeline {
         defer { mem.stop(); thermal.stop() }
 
         // ---- S0 prescan ----
-        let prescan = PrescanFilter(config: config, detector: detector)
+        let prescan = PrescanFilter(config: self.config, detector: detector)
         let prescanT0 = DispatchTime.now().uptimeNanoseconds
         let prescanResult = try await prescan.scan(url: url)
         timer.record(.prescan, ms: Double(DispatchTime.now().uptimeNanoseconds - prescanT0) / 1_000_000)
         DebugLog.mark(
             "Pipeline: prescan done ranges=\(prescanResult.ranges.count) keptFrames=\(prescanResult.ranges.reduce(0) { $0 + $1.numFrames }) totalFrames=\(prescanResult.totalFrames)"
         )
+
+        // ---- Run direction: turn the start/end lines when the runner moves end -> start ----
+        let runReversed = self.config.regionOfInterest.flatMap { region in
+            region.pixelSpan.map {
+                RunDirection.runsAgainstLines(prescanResult.runnerProjections, pixelSpan: $0)
+            }
+        } ?? false
+        var orientedConfig = self.config
+        if runReversed {
+            orientedConfig.regionOfInterest = orientedConfig.regionOfInterest?.reversed
+            DebugLog.mark("Pipeline: runner moves from the end line towards the start line; lines swapped")
+        }
+        let config = orientedConfig
 
         // ---- S1..S5 over the valid ranges ----
         let videoInfo = try await VideoFrameReader.info(for: url)
@@ -294,7 +307,8 @@ struct PosePipeline {
                 endBatteryLevel: endBattery,
                 batteryLevelChange: batteryChange
             ),
-            perFrameCSVName: nil
+            perFrameCSVName: nil,
+            runReversed: runReversed
         )
         return Output(report: report, perFrame: rows)
     }

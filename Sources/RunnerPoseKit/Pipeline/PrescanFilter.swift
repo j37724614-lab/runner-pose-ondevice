@@ -27,6 +27,9 @@ struct PrescanFilter {
         var hitCount: Int
         var totalFrames: Int
         var elapsed: TimeInterval
+        /// Per hit, the tallest qualifying person's projection along the track. Empty without
+        /// a start/end region. Feeds `RunDirection`.
+        var runnerProjections: [(frame: Int, projection: Double)] = []
         var keptRatio: Double {
             totalFrames > 0
                 ? Double(ranges.reduce(0) { $0 + $1.numFrames }) / Double(totalFrames)
@@ -73,6 +76,7 @@ struct PrescanFilter {
         var frameIdx = 0
         var sampled = 0
         var hitFrames: [Int] = []
+        var runnerProjections: [(frame: Int, projection: Double)] = []
 
         while reader.status == .reading, let sample = output.copyNextSampleBuffer() {
             defer { frameIdx += 1 }
@@ -95,12 +99,17 @@ struct PrescanFilter {
                 ))
             }
             let dets = try await detector.detect(px, frameSize: frameSize)
-            let hit = dets.contains {
+            let qualifying = dets.filter {
                 $0.confidence >= config.detectorConf
                     && $0.box.height >= config.minBoxHeight
                     && (config.regionOfInterest?.contains($0.box) ?? true)
             }
-            if hit { hitFrames.append(frameIdx) }
+            if !qualifying.isEmpty { hitFrames.append(frameIdx) }
+            if let region = config.regionOfInterest,
+               let tallest = qualifying.max(by: { $0.box.height < $1.box.height }),
+               let projection = region.projection(tallest.box) {
+                runnerProjections.append((frameIdx, projection))
+            }
             if Task.isCancelled { reader.cancelReading(); throw RunnerPoseError.cancelled }
         }
         if reader.status == .failed {
@@ -129,7 +138,8 @@ struct PrescanFilter {
             sampledCount: sampled,
             hitCount: hitFrames.count,
             totalFrames: totalFrames,
-            elapsed: Date().timeIntervalSince(start)
+            elapsed: Date().timeIntervalSince(start),
+            runnerProjections: runnerProjections
         )
     }
 

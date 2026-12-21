@@ -679,6 +679,9 @@ public struct Analysis2DResult: Sendable, Equatable {
     /// Model files that produced these poses (detector and pose estimator).
     public var models: [AnalysisModelDescriptor]
     public var legIdentityDPEnabled: Bool
+    /// Cameras whose runner moved from the clicked end line towards the clicked start line.
+    /// Their start/end lines were swapped for tracking; later stages must swap them too.
+    public var reversedCameraIndices: Set<Int>
 
     public init(
         frames: [Pose2DFrame],
@@ -687,7 +690,8 @@ public struct Analysis2DResult: Sendable, Equatable {
         perFrameDiagnosticsCSV: Data? = nil,
         overlayVideoURL: URL? = nil,
         models: [AnalysisModelDescriptor] = [],
-        legIdentityDPEnabled: Bool = true
+        legIdentityDPEnabled: Bool = true,
+        reversedCameraIndices: Set<Int> = []
     ) {
         self.frames = frames
         self.durationSeconds = durationSeconds
@@ -696,6 +700,7 @@ public struct Analysis2DResult: Sendable, Equatable {
         self.overlayVideoURL = overlayVideoURL
         self.models = models
         self.legIdentityDPEnabled = legIdentityDPEnabled
+        self.reversedCameraIndices = reversedCameraIndices
     }
 }
 

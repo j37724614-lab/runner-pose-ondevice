@@ -41,6 +41,7 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
         var durationSeconds: Double = 0
         let cameras = request.cameras.sorted { $0.cameraIndex < $1.cameraIndex }
         var singleCameraPoses: [RunnerPose]?
+        var reversedCameraIndices: Set<Int> = []
 
         for camera in cameras {
             try Task.checkCancellation()
@@ -55,6 +56,12 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
                 conditions: conditions,
                 regionOfInterest: Self.regionOfInterest(from: camera.calibration)
             )
+            if output.report.runReversed == true {
+                reversedCameraIndices.insert(camera.cameraIndex)
+                AnalysisBreadcrumbs.mark(
+                    "2D camera \(camera.cameraIndex): runner moves end line -> start line, lines swapped"
+                )
+            }
             if cameras.count == 1 {
                 singleCameraPoses = output.poses
             }
@@ -102,7 +109,8 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
             perFrameDiagnosticsCSV: Data((perFrameLines.joined(separator: "\n") + "\n").utf8),
             overlayVideoURL: overlayURL,
             models: models,
-            legIdentityDPEnabled: spec.legIdentityDPEnabled
+            legIdentityDPEnabled: spec.legIdentityDPEnabled,
+            reversedCameraIndices: reversedCameraIndices
         )
     }
 

@@ -39,9 +39,7 @@ final class HRNetRunner: PoseEstimator {
 
         do {
             DebugLog.mark("HRNet init: compile/load begin computeUnits=\(config.computeUnits)")
-            let compiledURL = located.needsCompile
-                ? try Self.cachedCompile(of: located.url)
-                : located.url
+            let compiledURL = try CompiledModelCache.url(for: located.url)
             self.model = try MLModel(contentsOf: compiledURL, configuration: mlc)
             DebugLog.mark("HRNet init: compile/load end path=\(compiledURL.path)")
         } catch {
@@ -56,20 +54,6 @@ final class HRNetRunner: PoseEstimator {
         self.reusableOutput = try MLMultiArray(shape: heatmapShape, dataType: .float32)
         self.loadSeconds = Date().timeIntervalSince(t0)
         DebugLog.mark("HRNet init: complete ms=\(Int(loadSeconds * 1000))")
-    }
-
-    /// Compile `.mlpackage` -> `.mlmodelc` once; reuse the compiled artifact on later launches.
-    /// (規劃書 §04: cold-start compile is hundreds of ms … seconds.)
-    private static func cachedCompile(of packageURL: URL) throws -> URL {
-        let caches = try FileManager.default.url(
-            for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        )
-        let cached = caches.appendingPathComponent("\(resourceName).mlmodelc", isDirectory: true)
-        if FileManager.default.fileExists(atPath: cached.path) { return cached }
-        let compiled = try MLModel.compileModel(at: packageURL)
-        try? FileManager.default.removeItem(at: cached)
-        try FileManager.default.copyItem(at: compiled, to: cached)
-        return cached
     }
 
     func warmUp() async {

@@ -19,7 +19,7 @@ final class CoreMLSimCCPoseEstimator: PoseEstimator {
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
         do {
-            let url = resource.needsCompile ? try MLModel.compileModel(at: resource.url) : resource.url
+            let url = try CompiledModelCache.url(for: resource.url)
             model = try MLModel(contentsOf: url, configuration: configuration)
         } catch {
             throw RunnerPoseError.modelLoadFailed(features.resourceName, underlying: error)
