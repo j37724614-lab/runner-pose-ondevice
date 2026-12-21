@@ -111,6 +111,7 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
             overlayVideoURL: overlayURL,
             models: models,
             legIdentityDPEnabled: spec.legIdentityDPEnabled,
+            legIdentityKalmanEnabled: spec.legIdentityKalmanEnabled,
             reversedCameraIndices: reversedCameraIndices
         )
     }

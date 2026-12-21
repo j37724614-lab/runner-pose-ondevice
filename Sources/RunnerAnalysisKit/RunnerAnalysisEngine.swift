@@ -209,7 +209,12 @@ public actor RunnerAnalysisEngine {
             // Later stages measure along the same start -> end lines the 2D stage tracked with.
             let stageRequest = request.turningAround(cameraIndices: detected2D.reversedCameraIndices)
             // and, like Server, only analyse the frames between those lines.
-            let result2D = TrackedStretch.trimmed(detected2D, request: stageRequest)
+            let tracked2D = TrackedStretch.trimmed(detected2D, request: stageRequest)
+            // Server's leg fix for models that need it (Mix B) goes to every later stage, while
+            // keypoints_2d.json keeps the model's own labels, as Server's does.
+            let result2D = LegIdentityKalman.corrected(tracked2D, request: stageRequest)
+            var stored2D = tracked2D
+            stored2D.legIdentityKalmanCSV = result2D.legIdentityKalmanCSV
 
             let result3D: Analysis3DResult?
             if let pose3D {
@@ -349,7 +354,7 @@ public actor RunnerAnalysisEngine {
             do {
                 storedResult = try await storage.finalize(
                     manifest: manifest,
-                    pose2D: result2D,
+                    pose2D: stored2D,
                     pose3D: result3D,
                     kinematics: storedKinematics,
                     gait: gaitResult,

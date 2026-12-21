@@ -94,6 +94,7 @@ public actor LocalAnalysisResultStore: AnalysisResultStoring {
             poseData.count
                 + (pose2D.diagnosticsJSON?.count ?? 0)
                 + (pose2D.perFrameDiagnosticsCSV?.count ?? 0)
+                + (pose2D.legIdentityKalmanCSV?.count ?? 0)
         )
             + Int64(pose3DData?.count ?? 0)
             + Int64(anglesData?.count ?? 0)
@@ -225,6 +226,17 @@ public actor LocalAnalysisResultStore: AnalysisResultStoring {
                     mediaType: "text/csv",
                     relativePath: "diagnostics/runner_pose_frames.csv",
                     data: perFrameDiagnostics
+                ))
+            }
+
+            if let legIdentityKalman = pose2D.legIdentityKalmanCSV {
+                let reportURL = diagnosticsDirectory.appendingPathComponent("leg_identity_kalman.csv")
+                try legIdentityKalman.write(to: reportURL, options: .atomic)
+                manifest.artifacts.append(Self.artifact(
+                    type: .diagnostics,
+                    mediaType: "text/csv",
+                    relativePath: "diagnostics/leg_identity_kalman.csv",
+                    data: legIdentityKalman
                 ))
             }
 

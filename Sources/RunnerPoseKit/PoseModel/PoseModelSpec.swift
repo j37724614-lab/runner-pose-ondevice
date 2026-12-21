@@ -119,12 +119,17 @@ public struct PoseModelSpec: Decodable, Sendable, Equatable {
     public var decoder: DecoderName
     public var coreml: CoreMLSection?
     public var legIdentityDPEnabled: Bool
+    /// `server.leg_identity_kalman_enabled`: Server's switching-Kalman leg fix runs on this
+    /// model's output (off when the spec does not set it, as on Server).
+    public var legIdentityKalmanEnabled: Bool
 
     private struct ServerPolicy: Decodable {
         var legIdentityDPEnabled: Bool?
+        var legIdentityKalmanEnabled: Bool?
 
         enum CodingKeys: String, CodingKey {
             case legIdentityDPEnabled = "leg_identity_dp_enabled"
+            case legIdentityKalmanEnabled = "leg_identity_kalman_enabled"
         }
     }
 
@@ -145,7 +150,9 @@ public struct PoseModelSpec: Decodable, Sendable, Equatable {
         output = try c.decode(Output.self, forKey: .output)
         self.decoder = try c.decode(DecoderName.self, forKey: .decoder)
         coreml = try c.decodeIfPresent(CoreMLSection.self, forKey: .coreml)
-        legIdentityDPEnabled = try c.decodeIfPresent(ServerPolicy.self, forKey: .server)?.legIdentityDPEnabled ?? true
+        let server = try c.decodeIfPresent(ServerPolicy.self, forKey: .server)
+        legIdentityDPEnabled = server?.legIdentityDPEnabled ?? true
+        legIdentityKalmanEnabled = server?.legIdentityKalmanEnabled ?? false
     }
 
     /// Every name the spec answers to.

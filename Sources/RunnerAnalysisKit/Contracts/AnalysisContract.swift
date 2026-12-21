@@ -679,6 +679,10 @@ public struct Analysis2DResult: Sendable, Equatable {
     /// Model files that produced these poses (detector and pose estimator).
     public var models: [AnalysisModelDescriptor]
     public var legIdentityDPEnabled: Bool
+    /// Whether Server's switching-Kalman leg fix applies to this model's output (LegIdentityKalman).
+    public var legIdentityKalmanEnabled: Bool
+    /// LegIdentityKalman's decision for every frame (Server's leg_identity_kalman.csv).
+    public var legIdentityKalmanCSV: Data?
     /// Cameras whose runner moved from the clicked end line towards the clicked start line.
     /// Their start/end lines were swapped for tracking; later stages must swap them too.
     public var reversedCameraIndices: Set<Int>
@@ -691,6 +695,8 @@ public struct Analysis2DResult: Sendable, Equatable {
         overlayVideoURL: URL? = nil,
         models: [AnalysisModelDescriptor] = [],
         legIdentityDPEnabled: Bool = true,
+        legIdentityKalmanEnabled: Bool = false,
+        legIdentityKalmanCSV: Data? = nil,
         reversedCameraIndices: Set<Int> = []
     ) {
         self.frames = frames
@@ -700,6 +706,8 @@ public struct Analysis2DResult: Sendable, Equatable {
         self.overlayVideoURL = overlayVideoURL
         self.models = models
         self.legIdentityDPEnabled = legIdentityDPEnabled
+        self.legIdentityKalmanEnabled = legIdentityKalmanEnabled
+        self.legIdentityKalmanCSV = legIdentityKalmanCSV
         self.reversedCameraIndices = reversedCameraIndices
     }
 }

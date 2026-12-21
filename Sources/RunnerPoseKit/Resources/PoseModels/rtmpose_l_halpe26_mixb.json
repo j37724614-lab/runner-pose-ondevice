@@ -68,6 +68,7 @@
   "server": {
     "runner": "rtmpose_trt",
     "leg_identity_dp_enabled": false,
+    "leg_identity_kalman_enabled": true,
     "checkpoint": "data/runner_wholebody23/halpe26_finetune/work_dirs/mix_b/epoch_12.pth",
     "weights": "data/runner_wholebody23/halpe26_finetune/export/mixB/fp32.onnx",
     "weights_sha256": "31275b5883c5624c3083a4c8984578d1e8b7171ce74b40e2a163f5e7e546ca13",
