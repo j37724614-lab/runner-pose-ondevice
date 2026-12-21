@@ -78,31 +78,43 @@ struct SimCCKeypointDecoder: KeypointDecoder {
         return (best, bestValue)
     }
 
-    /// [1, K, N] or [K, N] MultiArray -> K rows of N values, read through the array's strides.
-    /// TODO(mac): replace with a vDSP read of the Float16/Float32 backing if profiling shows it
-    /// matters (K × N is ~133 × 768 for RTMPose wholebody).
+    /// [1, K, N] or [K, N] MultiArray -> K rows of N values, read through the array's strides
+    /// (Core ML may pad rows). Reads the backing memory directly: going through
+    /// `array[[NSNumber]]` for RTMPose's 26 × (576 + 768) values took 14 ms a frame on iPad.
     static func rows(_ array: MLMultiArray, name: String) throws -> [[Double]] {
         let shape = array.shape.map(\.intValue)
-        let k: Int
-        let n: Int
-        let batched: Bool
+        let strides = array.strides.map(\.intValue)
+        let layout: (k: Int, n: Int, rowStride: Int, columnStride: Int)
         if shape.count == 3, shape[0] == 1 {
-            k = shape[1]
-            n = shape[2]
-            batched = true
+            layout = (shape[1], shape[2], strides[1], strides[2])
         } else if shape.count == 2 {
-            k = shape[0]
-            n = shape[1]
-            batched = false
+            layout = (shape[0], shape[1], strides[0], strides[1])
         } else {
             throw KeypointDecoderError.shapeMismatch("\(name) shape \(shape)")
         }
-        return (0..<k).map { row in
-            (0..<n).map { col in
-                let index: [NSNumber] = batched
-                    ? [0, NSNumber(value: row), NSNumber(value: col)]
-                    : [NSNumber(value: row), NSNumber(value: col)]
-                return array[index].doubleValue
+        let (k, n, rowStride, columnStride) = layout
+        func read(_ value: (Int) -> Double) -> [[Double]] {
+            (0..<k).map { row in (0..<n).map { column in value(row * rowStride + column * columnStride) } }
+        }
+        switch array.dataType {
+        case .float32:
+            return array.withUnsafeBufferPointer(ofType: Float.self) { values in read { Double(values[$0]) } }
+        case .double:
+            return array.withUnsafeBufferPointer(ofType: Double.self) { values in read { values[$0] } }
+        #if arch(arm64)
+        case .float16:
+            return array.withUnsafeBufferPointer(ofType: Float16.self) { values in read { Double(values[$0]) } }
+        #endif
+        default:
+            // Other element types: the slow subscript, by row and column.
+            let batched = shape.count == 3
+            return (0..<k).map { row in
+                (0..<n).map { column in
+                    let index: [NSNumber] = batched
+                        ? [0, NSNumber(value: row), NSNumber(value: column)]
+                        : [NSNumber(value: row), NSNumber(value: column)]
+                    return array[index].doubleValue
+                }
             }
         }
     }

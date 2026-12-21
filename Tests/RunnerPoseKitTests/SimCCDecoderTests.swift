@@ -56,6 +56,33 @@ final class SimCCDecoderTests: XCTestCase {
         XCTAssertEqual(rows, [[0, 1, 2], [10, 11, 12]])
     }
 
+    /// Mix B's Core ML outputs are Float16.
+    func testRowsReadFloat16MultiArrays() throws {
+        let array = try MLMultiArray(shape: [1, 2, 3], dataType: .float16)
+        for k in 0..<2 {
+            for i in 0..<3 {
+                array[[0, NSNumber(value: k), NSNumber(value: i)]] = NSNumber(value: Float(k * 10 + i) + 0.5)
+            }
+        }
+        let rows = try SimCCKeypointDecoder.rows(array, name: "simcc_x")
+        XCTAssertEqual(rows, [[0.5, 1.5, 2.5], [10.5, 11.5, 12.5]])
+    }
+
+    /// Core ML can pad each row; the padding must not be read as values.
+    func testRowsSkipRowPadding() throws {
+        let storage = UnsafeMutablePointer<Float>.allocate(capacity: 8)
+        storage.initialize(from: [0, 1, 2, -99, 10, 11, 12, -99], count: 8)
+        let array = try MLMultiArray(
+            dataPointer: storage,
+            shape: [1, 2, 3],
+            dataType: .float32,
+            strides: [8, 4, 1],
+            deallocator: { $0.deallocate() }
+        )
+        let rows = try SimCCKeypointDecoder.rows(array, name: "simcc_x")
+        XCTAssertEqual(rows, [[0, 1, 2], [10, 11, 12]])
+    }
+
     func testHeatmapOutputIsRefused() throws {
         let spec = try JSONDecoder().decode(PoseModelSpec.self, from: Data(PoseModelSpecTests.bodyOnlySimCC.utf8))
         let decoder = try SimCCKeypointDecoder(spec: spec)
