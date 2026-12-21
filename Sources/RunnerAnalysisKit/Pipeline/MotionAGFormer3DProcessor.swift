@@ -163,13 +163,18 @@ public actor MotionAGFormer3DProcessor: Analysis3DProcessing {
                 .sorted { $0.sourceFrame < $1.sourceFrame }
             guard !source.isEmpty else { continue }
 
-            let h36m = source.map(Self.convertWholeBody23ToH36M17)
+            guard let crop = RunnerCrop(
+                frames: source,
+                imageWidth: camera.video.width,
+                imageHeight: camera.video.height
+            ) else { continue }
+            let h36m = source.map { crop.inCropCoordinates(Self.convertWholeBody23ToH36M17($0), from: $0) }
             for window in Self.windows(frames: h36m) {
                 try Task.checkCancellation()
                 let normalized = Self.normalizedInput(
                     window.padded,
-                    width: camera.video.width,
-                    height: camera.video.height
+                    width: crop.side,
+                    height: crop.side
                 )
                 let flipped = Self.flip(normalized)
                 async let regularPrediction = predictor.predict(input: normalized)
@@ -233,6 +238,87 @@ extension MotionAGFormer3DProcessor {
         var cameraIndex: Int
         var sourceFrame: Int
         var timestampSeconds: Double
+    }
+
+    /// Server lifts 2D points measured in its person-centred tracking crop, not in the
+    /// full frame: Step 1 cuts a square around the runner's box each frame
+    /// (core/tracking/crop.py `_fixed_size_crop`), 2D pose runs on that crop, and
+    /// MotionAGFormer normalises by the crop side. Normalising full-frame points by the
+    /// frame width made the runner a tenth of the input and the 3D body collapsed
+    /// (median root-to-joint span 0.08 instead of 0.68).
+    struct RunnerCrop: Sendable, Equatable {
+        /// core/tracking/debug_output.py `_HRNET_INPUT_ASPECT` and `_CROP_SAFETY_SCALE`.
+        static let poseInputAspect = 288.0 / 384.0
+        static let safetyScale = 1.25
+        /// Server sizes the crop from the largest runner box. Local's detector boxes
+        /// swing wider on single frames (one 133x100 box among ~90x55 ones on the clip
+        /// where Server's largest was 102x66), and the crop side moves the 3D pose: 167
+        /// instead of 128 shifted knee angles by 5-6 degrees. The 95th percentile drops
+        /// such frames and gave 130 on that clip.
+        static let boxSizePercentile = 95.0
+
+        var side: Int
+        var imageWidth: Int
+        var imageHeight: Int
+
+        /// `_auto_crop_side_from_bbox_sizes` over the runner's boxes; nil without any box.
+        init?(frames: [Pose2DFrame], imageWidth: Int, imageHeight: Int) {
+            let boxes = frames.compactMap(Self.box)
+            guard let width = Self.percentile(boxes.map { Double(Int($0.x2) - Int($0.x1)) }),
+                  let height = Self.percentile(boxes.map { Double(Int($0.y2) - Int($0.y1)) })
+            else { return nil }
+            let side = max(height, width / Self.poseInputAspect) * Self.safetyScale
+            guard side.isFinite, side >= 1 else { return nil }
+            self.side = Int(side.rounded(.up))
+            self.imageWidth = imageWidth
+            self.imageHeight = imageHeight
+        }
+
+        /// Top-left corner of the frame's crop window, kept inside the image.
+        func origin(for frame: Pose2DFrame) -> (x: Int, y: Int) {
+            guard let box = Self.box(frame) else { return (0, 0) }
+            func lowerEdge(centre: Int, limit: Int) -> Int {
+                let edge = centre - side / 2
+                if edge < 0 { return 0 }
+                if edge + side > limit { return max(0, limit - side) }
+                return edge
+            }
+            return (
+                lowerEdge(centre: Int((box.x1 + box.x2) / 2), limit: imageWidth),
+                lowerEdge(centre: Int((box.y1 + box.y2) / 2), limit: imageHeight)
+            )
+        }
+
+        func inCropCoordinates(_ h36m: H36M2DFrame, from frame: Pose2DFrame) -> H36M2DFrame {
+            let corner = origin(for: frame)
+            var shifted = h36m
+            for offset in stride(from: 0, to: shifted.values.count, by: 3) {
+                shifted.values[offset] -= Float(corner.x)
+                shifted.values[offset + 1] -= Float(corner.y)
+            }
+            return shifted
+        }
+
+        /// numpy's default (linear) percentile at `boxSizePercentile`.
+        static func percentile(_ values: [Double]) -> Double? {
+            let sorted = values.sorted()
+            guard !sorted.isEmpty else { return nil }
+            let rank = Double(sorted.count - 1) * boxSizePercentile / 100
+            let lower = Int(rank.rounded(.down))
+            let upper = Int(rank.rounded(.up))
+            return sorted[lower] + (sorted[upper] - sorted[lower]) * (rank - Double(lower))
+        }
+
+        /// The tracked box, or the joints' extent for a frame that has none.
+        static func box(_ frame: Pose2DFrame) -> Pose2DBoundingBox? {
+            if let bbox = frame.bbox { return bbox }
+            let xs = frame.joints.map(\.x).filter(\.isFinite)
+            let ys = frame.joints.map(\.y).filter(\.isFinite)
+            guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else {
+                return nil
+            }
+            return Pose2DBoundingBox(x1: minX, y1: minY, x2: maxX, y2: maxY)
+        }
     }
 
     struct H36M2DFrame: Sendable, Equatable {

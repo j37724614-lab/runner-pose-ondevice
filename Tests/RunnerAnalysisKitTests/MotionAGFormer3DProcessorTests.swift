@@ -70,6 +70,75 @@ final class MotionAGFormer3DProcessorTests: XCTestCase {
         XCTAssertEqual(result.models, [model])
     }
 
+    func testRunnerIsLiftedInServersPersonCentredCropNotTheFullFrame() async throws {
+        // Every joint on one point 20 px below the centre of a 60x80 box in a 1280x720 frame.
+        // Crop side ceil(max(80, 60 / 0.75) * 1.25) = 100, crop corner (590, 310), so the point
+        // sits at (50, 70) in the crop and normalises to (0, 0.4). Full-frame normalisation
+        // gave (0, -0.0) with the runner a tenth of the input.
+        let processor = MotionAGFormer3DProcessor(predictor: EchoMotionPredictor())
+        var request = AnalysisRequest(analysisKind: .running, cameras: [])
+        request.cameras = [AnalysisCamera(
+            cameraIndex: 0,
+            video: AnalysisVideo(
+                uri: "/tmp/input.mov",
+                sha256: String(repeating: "a", count: 64),
+                fps: 24,
+                width: 1280,
+                height: 720,
+                frameCount: 10,
+                rotationDegrees: 0
+            )
+        )]
+        let frame = Pose2DFrame(
+            cameraIndex: 0,
+            sourceFrame: 5,
+            timestampSeconds: 0.2,
+            bbox: Pose2DBoundingBox(x1: 610, y1: 320, x2: 670, y2: 400),
+            joints: Array(repeating: Pose2DJoint(x: 640, y: 380, score: 0.9), count: 23),
+            valid: true,
+            bboxExtrapolated: false
+        )
+
+        let result = try await processor.process(
+            pose2D: Analysis2DResult(frames: [frame], durationSeconds: 0),
+            request: request
+        )
+
+        let pelvis = try XCTUnwrap(result.frames.first?.joints.first)
+        XCTAssertEqual(pelvis.x, 0, accuracy: 1e-6)
+        XCTAssertEqual(pelvis.y, 0.4, accuracy: 1e-6)
+    }
+
+    func testRunnerCropFollowsServerSideAndStaysInsideTheImage() throws {
+        func frame(_ centreX: Double, width: Double = 60, height: Double = 80) -> Pose2DFrame {
+            Pose2DFrame(
+                cameraIndex: 0,
+                sourceFrame: 0,
+                timestampSeconds: 0,
+                bbox: Pose2DBoundingBox(
+                    x1: centreX - width / 2, y1: 300, x2: centreX + width / 2, y2: 300 + height
+                ),
+                joints: [],
+                valid: true,
+                bboxExtrapolated: false
+            )
+        }
+        // One oversized box among forty does not widen the crop.
+        let frames = Array(repeating: frame(640), count: 39) + [frame(640, width: 120, height: 160)]
+
+        let crop = try XCTUnwrap(MotionAGFormer3DProcessor.RunnerCrop(
+            frames: frames,
+            imageWidth: 1280,
+            imageHeight: 720
+        ))
+
+        XCTAssertEqual(crop.side, 100)
+        XCTAssertEqual(crop.origin(for: frame(640)).x, 590)
+        XCTAssertEqual(crop.origin(for: frame(640)).y, 290)
+        XCTAssertEqual(crop.origin(for: frame(20)).x, 0)
+        XCTAssertEqual(crop.origin(for: frame(1270)).x, 1180)
+    }
+
     func testWholeBody23ConversionMatchesServerH36MJointSides() {
         let frame = wholeBodyFrame()
 
