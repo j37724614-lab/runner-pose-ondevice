@@ -230,7 +230,10 @@ private extension ServerAlignedGaitProcessor {
         let leftAnkle = trajectories[JointIndex.leftAnkle]!
         let rightAnkle = trajectories[JointIndex.rightAnkle]!
         let rawLowerY = zip(leftAnkle.rawY, rightAnkle.rawY).map { max($0.0, $0.1) }
-        let smoothLowerY = zip(leftAnkle.smoothY, rightAnkle.smoothY).map { max($0.0, $0.1) }
+        // Like Server, take the lower ankle first and low-pass that: it does not care which ankle
+        // is called left. Low-passing each ankle first spreads a one-frame left/right label swap
+        // over its neighbours and can split one touchdown into two.
+        let smoothLowerY = lowpassZeroPhase(rawLowerY, fps: fps, cutoff: 6)
         let peakDistance = max(3, Int(fps / 8))
         let minStepFrames = max(4, Int(fps / 4.5))
         let minimumGap = max(3, minStepFrames / 2)
