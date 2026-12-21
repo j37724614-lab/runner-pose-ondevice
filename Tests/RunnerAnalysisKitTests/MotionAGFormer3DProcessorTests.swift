@@ -39,7 +39,7 @@ final class MotionAGFormer3DProcessorTests: XCTestCase {
 
     func testProcessorReportsPredictorModel() async throws {
         let model = AnalysisModelDescriptor(
-            name: "MotionAGFormerLarge243",
+            name: "MotionAGFormerSmall81",
             sha256: String(repeating: "c", count: 64),
             computeUnits: "all"
         )
@@ -165,11 +165,32 @@ final class MotionAGFormer3DProcessorTests: XCTestCase {
         let windows = MotionAGFormer3DProcessor.windows(frames: frames)
 
         XCTAssertEqual(windows.count, 1)
-        XCTAssertEqual(windows[0].padded.count, 243)
-        XCTAssertEqual(windows[0].outputPositions, [0, 81, 162])
+        XCTAssertEqual(windows[0].padded.count, 81)
+        XCTAssertEqual(windows[0].outputPositions, [0, 27, 54])
         XCTAssertEqual(windows[0].outputPositions.map {
             windows[0].padded[$0].metadata.sourceFrame
         }, [10, 11, 12])
+    }
+
+    /// A 7 s, 24 fps run is about 170 frames: Server's turn_into_clips cuts it into
+    /// 81 + 81 + 8, and resamples the last 8 up to 81.
+    func testLongRunIsCutIntoServersEightyOneFrameClips() {
+        let frames = (0..<170).map { index in
+            MotionAGFormer3DProcessor.H36M2DFrame(
+                metadata: .init(cameraIndex: 0, sourceFrame: index, timestampSeconds: Double(index) / 24),
+                values: Array(repeating: Float(index), count: 17 * 3)
+            )
+        }
+
+        let windows = MotionAGFormer3DProcessor.windows(frames: frames)
+
+        XCTAssertEqual(windows.map(\.original.count), [81, 81, 8])
+        XCTAssertEqual(windows.map(\.padded.count), [81, 81, 81])
+        XCTAssertEqual(windows[2].outputPositions, [0, 11, 21, 31, 41, 51, 61, 71])
+        let lifted = windows.flatMap { window in
+            window.outputPositions.map { window.padded[$0].metadata.sourceFrame }
+        }
+        XCTAssertEqual(lifted, Array(0..<170))
     }
 
     func testFlipIsItsOwnInverse() {

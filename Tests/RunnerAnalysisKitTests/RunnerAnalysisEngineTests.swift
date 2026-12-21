@@ -166,7 +166,7 @@ private let hrnetModel = AnalysisModelDescriptor(
     computeUnits: "cpu_and_neural_engine"
 )
 private let motionModel = AnalysisModelDescriptor(
-    name: "MotionAGFormerLarge243",
+    name: "MotionAGFormerSmall81",
     sha256: String(repeating: "3", count: 64),
     computeUnits: "all"
 )

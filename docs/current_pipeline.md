@@ -198,7 +198,7 @@ struct RunnerPose {
 
 ## Local 3D 與角度
 
-Flutter iOS Local 有模型時會在 2D 後載入 MotionAGFormer large/243。將 WholeBody23 整理成 H36M17，以固定 243-frame 輸入推論並保留原始影格識別，輸出 `pose/keypoints_3d.json` 與 `angles.json`。模型缺失時，manifest 將 3D 標為 skipped。
+Flutter iOS Local 有模型時會在 2D 後載入 MotionAGFormer small/81（`motionagformer-s-ap3d`，與 Server 相同）。將 WholeBody23 整理成 H36M17，照 Server 清理 2D 後，以固定 81-frame 輸入分段推論並保留原始影格識別，輸出 `pose/keypoints_3d.json` 與 `angles.json`。模型缺失時，manifest 將 3D 標為 skipped。
 
 ## S6：速度量測
 

@@ -49,14 +49,14 @@ from model.MotionAGFormer import MotionAGFormer  # noqa: E402
 OUTPUT_ROOT = REPO_ROOT / "report" / "motionagformer_coreml"
 
 VARIANTS = {
-    # 官方、git-committed 的正式路徑（MotionAGFormer/demo/vis.py 在乾淨 HEAD 上用的組合）。
+    # 舊的正式路徑（2026-11-05 前 vis.py 用的組合），Local 已不再使用。
     "large_h36m": {
         "config": MOTIONAGFORMER_ROOT / "configs" / "h36m" / "MotionAGFormer-large.yaml",
         "checkpoint": MOTIONAGFORMER_ROOT / "checkpoint" / "motionagformer-l-h36m.pth.tr",
         "n_frames": 243,
     },
-    # 使用者目前自己測試用的組合（small/ap3d, n_frames=81）；僅為了同時驗證
-    # 81-frame 路徑是否一樣能轉換，不代表這是正式路徑。
+    # Server 目前的正式組合（vis._load_motionagformer，pipeline 91b06eb 起），
+    # Local 用這個：--variant small_ap3d --precision fp32。
     "small_ap3d": {
         "config": MOTIONAGFORMER_ROOT / "configs" / "h36m" / "MotionAGFormer-small.yaml",
         "checkpoint": MOTIONAGFORMER_ROOT / "checkpoint" / "motionagformer-s-ap3d.pth.tr",

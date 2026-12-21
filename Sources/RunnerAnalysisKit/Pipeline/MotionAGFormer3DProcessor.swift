@@ -28,9 +28,12 @@ public enum MotionAGFormerComputeUnits {
     public static let `default`: MLComputeUnits = .cpuOnly
 }
 
+/// The Server's 3D model: MotionAGFormer-small with the motionagformer-s-ap3d checkpoint,
+/// 81 frames per clip (runner-analysis-pipeline vis._load_motionagformer, since 2026-11-05).
+/// Converted by scripts/motionagformer/motionagformer_coreml_spike.py --variant small_ap3d.
 public actor CoreMLMotionAGFormerPredictor: MotionAGFormerPredicting {
-    public static let resourceName = "MotionAGFormerLarge243"
-    public static let elementCount = 1 * 243 * 17 * 3
+    public static let resourceName = "MotionAGFormerSmall81"
+    public static let elementCount = 1 * MotionAGFormer3DProcessor.clipLength * 17 * 3
 
     private let mlModel: MLModel
     private let computeUnits: MLComputeUnits
@@ -69,7 +72,7 @@ public actor CoreMLMotionAGFormerPredictor: MotionAGFormerPredicting {
         }
         let input = try MLMultiArray(
             shape: [
-                NSNumber(value: 1), NSNumber(value: 243),
+                NSNumber(value: 1), NSNumber(value: MotionAGFormer3DProcessor.clipLength),
                 NSNumber(value: 17), NSNumber(value: 3),
             ],
             dataType: .float32
@@ -138,11 +141,12 @@ public struct OnDemandMotionAGFormer3DProcessor: Analysis3DProcessing {
     }
 }
 
-/// WholeBody23 -> H36M17 -> 243-frame MotionAGFormer -> angles.
+/// WholeBody23 -> H36M17 -> 81-frame MotionAGFormer -> angles.
 /// Frame identity, camera identity and padding stay hidden inside this deep
 /// module and emerge as explicit Pose3DFrame values.
 public actor MotionAGFormer3DProcessor: Analysis3DProcessing {
-    static let clipLength = 243
+    /// Frames per model input; fixed by the converted Core ML package (the Server's config n_frames).
+    static let clipLength = 81
     static let jointCount = 17
     static let valueCountPerFrame = jointCount * 3
 
@@ -352,7 +356,7 @@ extension MotionAGFormer3DProcessor {
         var original: [H36M2DFrame]
         var padded: [H36M2DFrame]
         /// For each original frame, the first corresponding output position in
-        /// the padded 243-frame prediction (np.unique(..., return_index=True)).
+        /// the padded clipLength-frame prediction (np.unique(..., return_index=True)).
         var outputPositions: [Int]
     }
 

@@ -31,11 +31,14 @@ YOLO_BASE_URL="https://github.com/ultralytics/yolo-ios-app/releases/download/${Y
 # benchmark runs, but are never staged implicitly into the shipping app.
 YOLO_SCALES=(l)
 
-MOTIONAGFORMER_RELEASE_TAG="${MOTIONAGFORMER_RELEASE_TAG:-models-v2}"
-MOTIONAGFORMER_URL="${MOTIONAGFORMER_URL:-https://github.com/j37724614-lab/runner-pose-ondevice/releases/download/${MOTIONAGFORMER_RELEASE_TAG}/MotionAGFormerLarge243.mlpackage.zip}"
-MOTIONAGFORMER_SRC="${MOTIONAGFORMER_SRC:-$REPO_ROOT/report/motionagformer_coreml/large_h36m_fp32/model.mlpackage}"
-# models-v2: fp32 (compute_precision FLOAT32). The models-v1 package was fp16 and returned NaN on device.
-MOTIONAGFORMER_SHA256="${MOTIONAGFORMER_SHA256:-552ea02e1227507d3a576c82a4b974961539d3f826de08b05b8ed87c07931a15}"
+MOTIONAGFORMER_RELEASE_TAG="${MOTIONAGFORMER_RELEASE_TAG:-models-v3}"
+MOTIONAGFORMER_URL="${MOTIONAGFORMER_URL:-https://github.com/j37724614-lab/runner-pose-ondevice/releases/download/${MOTIONAGFORMER_RELEASE_TAG}/MotionAGFormerSmall81.mlpackage.zip}"
+MOTIONAGFORMER_SRC="${MOTIONAGFORMER_SRC:-$REPO_ROOT/report/motionagformer_coreml/small_ap3d_fp32/model.mlpackage}"
+# The Server's 3D model: MotionAGFormer-small, checkpoint motionagformer-s-ap3d, 81 frames,
+# converted in fp32 (the fp16 package returned NaN on device). The hash pins this conversion;
+# converting again writes new ids into Manifest.json and needs a new hash.
+# models-v3 is not published yet, so the download fails and the local copy is used.
+MOTIONAGFORMER_SHA256="${MOTIONAGFORMER_SHA256:-5aa1edd08f3e4bc6c4cd8f07ee5e7bb911fadf45435ccf06e8d07ce74774440b}"
 
 # ---- args -----------------------------------------------------------------
 STAGE=1
@@ -82,18 +85,18 @@ if [[ ! -f "$MIXB_DST/Manifest.json" || ! -f "$MIXB_DST/Data/com.apple.CoreML/we
   exit 1
 fi
 
-# ---- MotionAGFormer large/H36M, fixed 243-frame Core ML package -----------
-MOTIONAGFORMER_DST="$MODELS_DIR/coreml/MotionAGFormerLarge243.mlpackage"
+# ---- MotionAGFormer small/AP3D, fixed 81-frame Core ML package ------------
+MOTIONAGFORMER_DST="$MODELS_DIR/coreml/MotionAGFormerSmall81.mlpackage"
 motionagformer_ok=0
 if [[ -d "$MOTIONAGFORMER_DST" && "$(package_sha256 "$MOTIONAGFORMER_DST")" != "$MOTIONAGFORMER_SHA256" ]]; then
-  log "MotionAGFormer large/243: cached package is another version; replacing it with $MOTIONAGFORMER_RELEASE_TAG"
+  log "MotionAGFormer small/81: cached package is another version; replacing it with $MOTIONAGFORMER_RELEASE_TAG"
   rm -rf "$MOTIONAGFORMER_DST"
 fi
 if [[ -d "$MOTIONAGFORMER_DST" ]]; then
-  log "MotionAGFormer large/243: already present"
+  log "MotionAGFormer small/81: already present"
   motionagformer_ok=1
 elif [[ -n "$MOTIONAGFORMER_URL" ]]; then
-  log "MotionAGFormer large/243: downloading $MOTIONAGFORMER_URL"
+  log "MotionAGFormer small/81: downloading $MOTIONAGFORMER_URL"
   tmp="$(mktemp -d)"
   if curl -fL --progress-bar -o "$tmp/motionagformer.zip" "$MOTIONAGFORMER_URL"; then
     unzip -q "$tmp/motionagformer.zip" -d "$MODELS_DIR/coreml/"
@@ -104,7 +107,7 @@ elif [[ -n "$MOTIONAGFORMER_URL" ]]; then
   rm -rf "$tmp"
 fi
 if [[ "$motionagformer_ok" -eq 0 && -d "$MOTIONAGFORMER_SRC" ]]; then
-  log "MotionAGFormer large/243: copying from $MOTIONAGFORMER_SRC"
+  log "MotionAGFormer small/81: copying from $MOTIONAGFORMER_SRC"
   rm -rf "$MOTIONAGFORMER_DST"
   cp -R "$MOTIONAGFORMER_SRC" "$MOTIONAGFORMER_DST"
   motionagformer_ok=1
@@ -117,9 +120,9 @@ if [[ "$motionagformer_ok" -eq 1 ]]; then
     warn "  actual:   $actual_sha256"
     exit 1
   fi
-  log "MotionAGFormer large/243: hash verified"
+  log "MotionAGFormer small/81: hash verified"
 else
-  warn "MotionAGFormer large/243 not obtained. Set MOTIONAGFORMER_URL=<zip> or MOTIONAGFORMER_SRC=<path to .mlpackage>"
+  warn "MotionAGFormer small/81 not obtained. Set MOTIONAGFORMER_URL=<zip> or MOTIONAGFORMER_SRC=<path to .mlpackage>"
 fi
 
 # ---- YOLO26 detector candidates (S0 + S2, DetectorModel.yolo26{n,s,m,l,x}) --
@@ -147,6 +150,8 @@ done
 # ---- stage into the SwiftPM resource dir -----------------------------------
 if [[ "$STAGE" -eq 1 ]]; then
   mkdir -p "$RES_DIR" "$ANALYSIS_RES_DIR"
+  # One 3D model only: drop the large/243 package an older run staged, and any stale copy.
+  rm -rf "$ANALYSIS_RES_DIR/MotionAGFormerLarge243.mlpackage" "$ANALYSIS_RES_DIR/MotionAGFormerSmall81.mlpackage"
   log "staging into $RES_DIR"
   # Resources are an allowlist, not an append-only cache. SwiftPM copies every
   # top-level resource it finds, so an old benchmark scale would otherwise add
@@ -160,11 +165,10 @@ if [[ "$STAGE" -eq 1 ]]; then
     [[ -d "$src" ]] && cp -R "$src" "$RES_DIR/"
   done
   if [[ -d "$MOTIONAGFORMER_DST" ]]; then
-    log "staging MotionAGFormer large/243 into $ANALYSIS_RES_DIR"
-    rm -rf "$ANALYSIS_RES_DIR/MotionAGFormerLarge243.mlpackage"
-    cp -R "$MOTIONAGFORMER_DST" "$ANALYSIS_RES_DIR/MotionAGFormerLarge243.mlpackage"
+    log "staging MotionAGFormer small/81 into $ANALYSIS_RES_DIR"
+    cp -R "$MOTIONAGFORMER_DST" "$ANALYSIS_RES_DIR/MotionAGFormerSmall81.mlpackage"
   else
-    warn "MotionAGFormer large/243 is unavailable; Step 17 will be skipped"
+    warn "MotionAGFormer small/81 is unavailable; Step 17 will be skipped"
   fi
   log "staged: $(cd "$RES_DIR" && ls -d ./*.mlpackage 2>/dev/null | tr '\n' ' ')"
 fi

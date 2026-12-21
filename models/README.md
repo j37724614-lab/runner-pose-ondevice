@@ -16,18 +16,16 @@ scripts/fetch_models.sh --scales l --no-stage   # only fill ./models/
 | model | hosted at | how `fetch_models.sh` gets it |
 |---|---|---|
 | YOLO26 | ultralytics/yolo-ios-app v8.3.0 release | download |
-| MotionAGFormer large/243 | this repo's **GitHub Release** `models-v2` (fp32; `models-v1` is the fp16 package that returns NaN on device), asset `MotionAGFormerLarge243.mlpackage.zip` | download and verify the package hash; falls back to local `MOTIONAGFORMER_SRC` |
+| MotionAGFormer small/81 | the Server's `motionagformer-s-ap3d` checkpoint, converted in fp32; meant for **GitHub Release** `models-v3` (not published yet), asset `MotionAGFormerSmall81.mlpackage.zip` | download and verify the package hash; falls back to local `MOTIONAGFORMER_SRC` (`report/motionagformer_coreml/small_ap3d_fp32/model.mlpackage`) |
 | RTMPose-L Halpe26 Mix B | local conversion of the Server's Mix B epoch 12 checkpoint | copy `rtmpose_l_halpe26_mixb.mlpackage` to `models/coreml/`, the script stops if it is missing |
 
 To publish / refresh the model Release assets:
 
 ```bash
 cd models/coreml
-zip -r HRNetRunnerWholeBody23.mlpackage.zip HRNetRunnerWholeBody23.mlpackage
-zip -r MotionAGFormerLarge243.mlpackage.zip MotionAGFormerLarge243.mlpackage
-# web UI:  github.com/j37724614-lab/runner-pose-ondevice/releases/new  (tag models-v1, attach the zip)
-# existing release: github.com/j37724614-lab/runner-pose-ondevice/releases/tag/models-v1
-# or gh: gh release upload models-v1 MotionAGFormerLarge243.mlpackage.zip --clobber
+zip -r MotionAGFormerSmall81.mlpackage.zip MotionAGFormerSmall81.mlpackage
+# web UI:  github.com/j37724614-lab/runner-pose-ondevice/releases/new  (tag models-v3, attach the zip)
+# or gh: gh release upload models-v3 MotionAGFormerSmall81.mlpackage.zip --clobber
 ```
 
 Use `HRNET_RELEASE_TAG` and `MOTIONAGFORMER_RELEASE_TAG` to select asset versions. Update the expected `MOTIONAGFORMER_SHA256` when the package changes.
@@ -39,7 +37,7 @@ Use `HRNET_RELEASE_TAG` and `MOTIONAGFORMER_RELEASE_TAG` to select asset version
 | `coreml/HRNetRunnerWholeBody23.mlpackage` | [HRNetRunner](../Sources/RunnerPoseKit/PoseModel/HRNet/HRNetRunner.swift) (`resourceName`) — S4 pose | our `runner-analysis-pipeline` (`scripts/tools/convert_hrnet_to_coreml.py`, FP16, iOS 15+) | ~122 MB |
 | `coreml/HRNetRunnerWholeBody23.conversion.json` | contract reference (joint order, I/O shapes) — see `RunnerPose.swift`, `OutputSchemaTests.swift` | same | 1 KB |
 | `yolo/yolo26{n,s,m,l,x}.mlpackage` | `Sources/RunnerPoseKit/Pipeline/PersonDetector.swift` (`YOLO26Detector`, via `UltralyticsYOLO`) — S0 prescan + S2 gate | [ultralytics/yolo-ios-app v8.3.0 release](https://github.com/ultralytics/yolo-ios-app/releases/tag/v8.3.0), `yolo26<scale>.mlpackage.zip` (COCO detect, INT8, 640, NMS-free) | local package sizes vary by scale; x≈54 MB |
-| `coreml/MotionAGFormerLarge243.mlpackage` | `Sources/RunnerAnalysisKit/Pipeline/MotionAGFormer3DProcessor.swift` — Step 17 3D | large/H36M conversion, `compute_precision` FP32 (`motionagformer_coreml_spike.py --precision fp32`), `[1,243,17,3]`, runs on CPU only | ~75 MB |
+| `coreml/MotionAGFormerSmall81.mlpackage` | `Sources/RunnerAnalysisKit/Pipeline/MotionAGFormer3DProcessor.swift` — Step 17 3D | small/AP3D conversion, `compute_precision` FP32 (`motionagformer_coreml_spike.py --variant small_ap3d --precision fp32`), `[1,81,17,3]`, runs on CPU only | ~20 MB |
 | `yolo/yolo26{n,s,m,l,x}.pt` | `scripts/parity/make_prescan_reference.py` (Linux tooling, `ultralytics.YOLO`) — **not** an iOS model | ultralytics assets (also mirrored in `runner-analysis-pipeline/models/`) | 5–114 MB |
 
 `yolo26x` is included as a high-accuracy BenchApp candidate because `yolo26l` can miss

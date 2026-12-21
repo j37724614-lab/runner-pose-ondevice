@@ -12,21 +12,22 @@ mkdir -p \
   "$TEST_ROOT/scripts" \
   "$TEST_ROOT/models/coreml/rtmpose_l_halpe26_mixb.mlpackage/Data/com.apple.CoreML/weights" \
   "$TEST_ROOT/Sources/RunnerPoseKit/Resources/HRNetRunnerWholeBody23.mlpackage" \
-  "$TEST_ROOT/models/coreml/MotionAGFormerLarge243.mlpackage" \
+  "$TEST_ROOT/models/coreml/MotionAGFormerSmall81.mlpackage" \
+  "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerLarge243.mlpackage" \
   "$TEST_ROOT/models/yolo/yolo26l.mlpackage" \
   "$TEST_ROOT/Sources/RunnerPoseKit/Resources/yolo26x.mlpackage" \
-  "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources"
 
 cp "$SOURCE_ROOT/scripts/fetch_models.sh" "$TEST_ROOT/scripts/fetch_models.sh"
 printf 'manifest' > "$TEST_ROOT/models/coreml/rtmpose_l_halpe26_mixb.mlpackage/Manifest.json"
 printf 'weights' > "$TEST_ROOT/models/coreml/rtmpose_l_halpe26_mixb.mlpackage/Data/com.apple.CoreML/weights/weight.bin"
 printf 'old' > "$TEST_ROOT/Sources/RunnerPoseKit/Resources/HRNetRunnerWholeBody23.mlpackage/model"
-printf 'motion' > "$TEST_ROOT/models/coreml/MotionAGFormerLarge243.mlpackage/model"
+printf 'motion' > "$TEST_ROOT/models/coreml/MotionAGFormerSmall81.mlpackage/model"
+printf 'old' > "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerLarge243.mlpackage/model"
 printf 'large' > "$TEST_ROOT/models/yolo/yolo26l.mlpackage/model"
 printf 'stale' > "$TEST_ROOT/Sources/RunnerPoseKit/Resources/yolo26x.mlpackage/model"
 
 motion_hash="$({
-  cd "$TEST_ROOT/models/coreml/MotionAGFormerLarge243.mlpackage"
+  cd "$TEST_ROOT/models/coreml/MotionAGFormerSmall81.mlpackage"
   find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
 } | shasum -a 256 | awk '{print $1}')"
 
@@ -46,5 +47,6 @@ fi
 
 test -d "$TEST_ROOT/Sources/RunnerPoseKit/Resources/rtmpose_l_halpe26_mixb.mlpackage"
 test ! -e "$TEST_ROOT/Sources/RunnerPoseKit/Resources/HRNetRunnerWholeBody23.mlpackage"
-test -d "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerLarge243.mlpackage"
-printf 'PASS: model staging contains Mix B and only the selected YOLO scale, and no HRNet\n'
+test -d "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerSmall81.mlpackage"
+test ! -e "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerLarge243.mlpackage"
+printf 'PASS: model staging contains Mix B and only the selected YOLO scale, no HRNet and only the small 3D model\n'

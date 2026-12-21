@@ -232,7 +232,7 @@ public actor RunnerAnalysisEngine {
                 ))
             } else {
                 result3D = nil
-                let warning = "MotionAGFormerLarge243 is not bundled; 3D and angles were skipped."
+                let warning = "\(CoreMLMotionAGFormerPredictor.resourceName) is not bundled; 3D and angles were skipped."
                 emit(event(.pose3d, .skipped, message: warning))
                 stages.append(.init(name: .pose3d, status: .skipped, warnings: [warning]))
             }
