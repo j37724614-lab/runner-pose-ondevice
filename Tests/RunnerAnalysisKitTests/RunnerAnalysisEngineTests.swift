@@ -3,6 +3,31 @@ import XCTest
 @testable import RunnerAnalysisKit
 
 final class RunnerAnalysisEngineTests: XCTestCase {
+    func testBreadcrumbsHoldEveryEventAndStageMarkInOrder() async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            .appendingPathComponent("native/run.log")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent().deletingLastPathComponent()) }
+        let engine = RunnerAnalysisEngine(
+            pose2D: MarkingProcessor(),
+            storage: MemoryStore(),
+            clock: FixedClock(),
+            breadcrumbs: AnalysisBreadcrumbs(fileURL: url)
+        )
+
+        _ = await collect(await engine.analyze(makeRequest()))
+
+        let lines = try String(contentsOf: url, encoding: .utf8)
+            .split(separator: "\n")
+            .map { $0.split(separator: " ", maxSplits: 2).last.map(String.init) ?? "" }
+        XCTAssertEqual(Array(lines.prefix(4)), [
+            "validating started", "validating completed", "pose2d started", "loading test model",
+        ])
+        XCTAssertEqual(lines.last.map { $0.hasPrefix("completed completed | ") }, true)
+        AnalysisBreadcrumbs.mark("outside a run") // no trail bound: written nowhere
+        XCTAssertFalse(try String(contentsOf: url, encoding: .utf8).contains("outside a run"))
+    }
+
     func testSuccessEventOrderAndDiagnosticManifest() async throws {
         let store = MemoryStore()
         let engine = RunnerAnalysisEngine(
@@ -171,6 +196,13 @@ private func collect(_ stream: AsyncStream<AnalysisEvent>) async -> [AnalysisEve
     var result: [AnalysisEvent] = []
     for await event in stream { result.append(event) }
     return result
+}
+
+private struct MarkingProcessor: Analysis2DProcessing {
+    func process(request: AnalysisRequest) async throws -> Analysis2DResult {
+        AnalysisBreadcrumbs.mark("loading test model")
+        return try await ImmediateProcessor().process(request: request)
+    }
 }
 
 private struct ImmediateProcessor: Analysis2DProcessing {

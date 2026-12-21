@@ -100,9 +100,13 @@ public struct OnDemandMotionAGFormer3DProcessor: Analysis3DProcessing {
         pose2D: Analysis2DResult,
         request: AnalysisRequest
     ) async throws -> Analysis3DResult {
+        AnalysisBreadcrumbs.mark(
+            "loading \(CoreMLMotionAGFormerPredictor.resourceName) computeUnits=\(ModelFingerprint.label(computeUnits))"
+        )
         var predictor: CoreMLMotionAGFormerPredictor? = try CoreMLMotionAGFormerPredictor.bundled(
             computeUnits: computeUnits
         )
+        AnalysisBreadcrumbs.mark("\(CoreMLMotionAGFormerPredictor.resourceName) loaded")
         var processor: MotionAGFormer3DProcessor? = predictor.map {
             MotionAGFormer3DProcessor(predictor: $0)
         }

@@ -39,6 +39,7 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
         analysisTask = Task { [weak self] in
             guard let self else { return }
             await beginBackgroundTask()
+            let breadcrumbs = Self.breadcrumbs(for: request)
             do {
                 let mapped = try await Self.map(request)
                 let resultStore = LocalAnalysisResultStore(rootURL: mapped.outputDirectory)
@@ -51,7 +52,8 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
                 let engine = RunnerAnalysisEngine(
                     pose2D: RunnerPose2DAdapter(),
                     pose3D: pose3DProcessor,
-                    storage: resultStore
+                    storage: resultStore,
+                    breadcrumbs: breadcrumbs
                 )
                 analysisEngine = engine
                 completion(.success(()))
@@ -64,12 +66,39 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
                     await send(Self.message(event))
                 }
             } catch {
+                breadcrumbs?.mark("request rejected | \(error)")
                 completion(.failure(error))
             }
             analysisEngine = nil
             analysisTask = nil
             await endBackgroundTask()
         }
+    }
+
+    /// The run's trail at `Documents/analysis_logs/native/<requestId>.log`, the
+    /// folder Flutter's `AnalysisJournal` reads, opened with the device and app.
+    private static func breadcrumbs(for request: RunnerAnalysisRequestMessage) -> AnalysisBreadcrumbs? {
+        guard UUID(uuidString: request.requestId) != nil,
+              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        else { return nil }
+        let trail = AnalysisBreadcrumbs(
+            fileURL: documents
+                .appendingPathComponent("analysis_logs/native", isDirectory: true)
+                .appendingPathComponent("\(request.requestId).log")
+        )
+        var system = utsname()
+        uname(&system)
+        let model = withUnsafeBytes(of: system.machine) { bytes in
+            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        trail.mark(
+            "start requestId=\(request.requestId) kind=\(request.analysisKind) videos=\(request.videos.count) "
+                + "device=\(model) \(ProcessInfo.processInfo.operatingSystemVersionString) app=\(version) (\(build))"
+        )
+        return trail
     }
 
     func cancelAnalysis(completion: @escaping (Result<Void, Error>) -> Void) {

@@ -20,8 +20,13 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
 
     public func process(request: AnalysisRequest) async throws -> Analysis2DResult {
         let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
+        AnalysisBreadcrumbs.mark(
+            "loading 2D models detector=\(config.detectorModel.rawValue) pose=\(config.poseModelID) "
+                + "computeUnits=\(ModelFingerprint.label(config.computeUnits))"
+        )
         let engine = try await RunnerPoseEngine(config: config)
         await engine.warmUp()
+        AnalysisBreadcrumbs.mark("2D models loaded")
         let models = try RunnerPoseEngine.modelResources(for: config).map { resource in
             try ModelFingerprint.descriptor(
                 name: resource.name,
@@ -40,6 +45,7 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
         for camera in cameras {
             try Task.checkCancellation()
             let videoURL = try Self.videoURL(from: camera.video.uri)
+            AnalysisBreadcrumbs.mark("2D camera \(camera.cameraIndex) started: \(videoURL.lastPathComponent)")
             let conditions = RunnerPoseEngine.baseConditions(
                 videoName: videoURL.lastPathComponent,
                 implementationVariant: "runner-analysis-kit-camera-\(camera.cameraIndex)"

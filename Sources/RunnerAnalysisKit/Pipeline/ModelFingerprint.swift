@@ -59,7 +59,7 @@ enum ModelFingerprint {
         digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func label(_ units: MLComputeUnits) -> String {
+    static func label(_ units: MLComputeUnits) -> String {
         switch units {
         case .cpuOnly: return "cpu_only"
         case .cpuAndGPU: return "cpu_and_gpu"

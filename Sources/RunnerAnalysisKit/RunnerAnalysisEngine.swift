@@ -78,6 +78,7 @@ public actor RunnerAnalysisEngine {
     private let gait: any AnalysisGaitProcessing
     private let storage: any AnalysisResultStoring
     private let clock: any AnalysisClock
+    private let breadcrumbs: AnalysisBreadcrumbs?
     private var activeTask: Task<Void, Never>?
     private var activeRunID: UUID?
 
@@ -87,7 +88,8 @@ public actor RunnerAnalysisEngine {
         kinematics: any AnalysisKinematicsProcessing = ServerAlignedKinematicsProcessor(),
         gait: any AnalysisGaitProcessing = ServerAlignedGaitProcessor(),
         storage: any AnalysisResultStoring,
-        clock: any AnalysisClock = SystemAnalysisClock()
+        clock: any AnalysisClock = SystemAnalysisClock(),
+        breadcrumbs: AnalysisBreadcrumbs? = nil
     ) {
         self.pose2D = pose2D
         self.pose3D = pose3D
@@ -95,6 +97,7 @@ public actor RunnerAnalysisEngine {
         self.gait = gait
         self.storage = storage
         self.clock = clock
+        self.breadcrumbs = breadcrumbs
     }
 
     public func analyze(
@@ -105,14 +108,18 @@ public actor RunnerAnalysisEngine {
         let runID = UUID()
         activeRunID = runID
         let (stream, continuation) = AsyncStream.makeStream(of: AnalysisEvent.self)
+        let breadcrumbs = breadcrumbs
         activeTask = Task { [weak self] in
             guard let self else { return }
-            await self.run(
-                request,
-                runID: runID,
-                comparisonGroupID: comparisonGroupID,
-                continuation: continuation
-            )
+            // Stages reach the trail through the task, without a parameter.
+            await AnalysisBreadcrumbs.$current.withValue(breadcrumbs) {
+                await self.run(
+                    request,
+                    runID: runID,
+                    comparisonGroupID: comparisonGroupID,
+                    continuation: continuation
+                )
+            }
         }
         continuation.onTermination = { [weak self] _ in
             Task { await self?.cancel(runID: runID) }
@@ -160,15 +167,25 @@ public actor RunnerAnalysisEngine {
             )
         }
 
+        /// Written to the trail before Flutter sees it, so an abort in the
+        /// step that follows still leaves the step's start on disk.
+        func emit(_ event: AnalysisEvent) {
+            var line = "\(event.stage.rawValue) \(event.status.rawValue)"
+            if let message = event.message { line += " | \(message)" }
+            if let error = event.error { line += " | \(error.code): \(error.message)" }
+            breadcrumbs?.mark(line)
+            continuation.yield(event)
+        }
+
         do {
-            continuation.yield(event(.validating, .started))
+            emit(event(.validating, .started))
             try validate(request)
             try Task.checkCancellation()
-            continuation.yield(event(.validating, .completed))
+            emit(event(.validating, .completed))
             stages.append(.init(name: .validating, status: .completed))
 
             resourceSampler.setStage(.pose2d)
-            continuation.yield(event(.pose2d, .started))
+            emit(event(.pose2d, .started))
             let result2D: Analysis2DResult
             do {
                 result2D = try await pose2D.process(request: request)
@@ -178,7 +195,7 @@ public actor RunnerAnalysisEngine {
                 throw RunnerAnalysisError.processingFailed(String(describing: error))
             }
             try Task.checkCancellation()
-            continuation.yield(event(.pose2d, .completed))
+            emit(event(.pose2d, .completed))
             defer {
                 if let overlayURL = result2D.overlayVideoURL {
                     try? FileManager.default.removeItem(at: overlayURL)
@@ -193,7 +210,7 @@ public actor RunnerAnalysisEngine {
             let result3D: Analysis3DResult?
             if let pose3D {
                 resourceSampler.setStage(.pose3d)
-                continuation.yield(event(.pose3d, .started))
+                emit(event(.pose3d, .started))
                 do {
                     result3D = try await pose3D.process(pose2D: result2D, request: request)
                 } catch is CancellationError {
@@ -204,7 +221,7 @@ public actor RunnerAnalysisEngine {
                     throw RunnerAnalysisError.processingFailed(String(describing: error))
                 }
                 try Task.checkCancellation()
-                continuation.yield(event(.pose3d, .completed))
+                emit(event(.pose3d, .completed))
                 stages.append(.init(
                     name: .pose3d,
                     status: .completed,
@@ -214,12 +231,12 @@ public actor RunnerAnalysisEngine {
             } else {
                 result3D = nil
                 let warning = "MotionAGFormerLarge243 is not bundled; 3D and angles were skipped."
-                continuation.yield(event(.pose3d, .skipped, message: warning))
+                emit(event(.pose3d, .skipped, message: warning))
                 stages.append(.init(name: .pose3d, status: .skipped, warnings: [warning]))
             }
 
             resourceSampler.setStage(.speed)
-            continuation.yield(event(.speed, .started))
+            emit(event(.speed, .started))
             let kinematicsResult: AnalysisKinematicsResult
             do {
                 kinematicsResult = try kinematics.process(pose2D: result2D, request: request)
@@ -234,11 +251,11 @@ public actor RunnerAnalysisEngine {
                 storedKinematics = nil
                 let warning = kinematicsResult.warnings.first
                     ?? "Distance, speed and acceleration need valid camera calibration."
-                continuation.yield(event(.speed, .skipped, message: warning))
+                emit(event(.speed, .skipped, message: warning))
                 stages.append(.init(name: .speed, status: .skipped, warnings: [warning]))
             } else {
                 storedKinematics = kinematicsResult
-                continuation.yield(event(.speed, .completed))
+                emit(event(.speed, .completed))
                 stages.append(.init(
                     name: .speed,
                     status: .completed,
@@ -248,7 +265,7 @@ public actor RunnerAnalysisEngine {
             }
 
             resourceSampler.setStage(.gait)
-            continuation.yield(event(.gait, .started))
+            emit(event(.gait, .started))
             let gaitResult: AnalysisGaitResult
             do {
                 gaitResult = try gait.process(
@@ -262,7 +279,7 @@ public actor RunnerAnalysisEngine {
                 throw RunnerAnalysisError.processingFailed(String(describing: error))
             }
             try Task.checkCancellation()
-            continuation.yield(event(.gait, .completed))
+            emit(event(.gait, .completed))
             stages.append(.init(
                 name: .gait,
                 status: .completed,
@@ -271,7 +288,7 @@ public actor RunnerAnalysisEngine {
             ))
 
             resourceSampler.setStage(.export)
-            continuation.yield(event(.export, .started))
+            emit(event(.export, .started))
             let totalTime = result2D.durationSeconds
                 + (result3D?.durationSeconds ?? 0)
                 + (storedKinematics?.durationSeconds ?? 0)
@@ -332,15 +349,15 @@ public actor RunnerAnalysisEngine {
                 throw RunnerAnalysisError.storageFailed(String(describing: error))
             }
             try Task.checkCancellation()
-            continuation.yield(event(.export, .completed))
-            continuation.yield(event(.completed, .completed, message: storedResult.bundleURL.path))
+            emit(event(.export, .completed))
+            emit(event(.completed, .completed, message: storedResult.bundleURL.path))
         } catch is CancellationError {
-            continuation.yield(event(.failed, .failed, error: RunnerAnalysisError.cancelled.failure))
+            emit(event(.failed, .failed, error: RunnerAnalysisError.cancelled.failure))
         } catch let error as RunnerAnalysisError {
-            continuation.yield(event(.failed, .failed, error: error.failure))
+            emit(event(.failed, .failed, error: error.failure))
         } catch {
             let wrapped = RunnerAnalysisError.processingFailed(String(describing: error))
-            continuation.yield(event(.failed, .failed, error: wrapped.failure))
+            emit(event(.failed, .failed, error: wrapped.failure))
         }
         continuation.finish()
         if activeRunID == runID {
