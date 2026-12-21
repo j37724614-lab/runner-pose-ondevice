@@ -42,6 +42,7 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
             let breadcrumbs = Self.breadcrumbs(for: request)
             do {
                 let mapped = try await Self.map(request)
+                mapped.notes.forEach { breadcrumbs?.mark($0) }
                 let resultStore = LocalAnalysisResultStore(rootURL: mapped.outputDirectory)
                 let pose3DProcessor: (any Analysis3DProcessing)?
                 if CoreMLMotionAGFormerPredictor.isBundled {
@@ -196,6 +197,8 @@ private extension RunnerPosePlugin {
         var request: AnalysisRequest
         var comparisonGroupID: UUID?
         var outputDirectory: URL
+        /// Facts about the inputs worth keeping in the run's breadcrumb trail.
+        var notes: [String] = []
     }
 
     enum BridgeError: LocalizedError {
@@ -257,14 +260,12 @@ private extension RunnerPosePlugin {
         }
 
         var cameras: [AnalysisCamera] = []
+        var notes: [String] = []
         cameras.reserveCapacity(videos.count)
         for video in videos {
             let url = URL(fileURLWithPath: video.path)
             guard FileManager.default.fileExists(atPath: url.path) else {
                 throw BridgeError.invalidVideo("Input video does not exist: \(url.path)")
-            }
-            guard video.fps > 0 else {
-                throw BridgeError.invalidVideo("Video fps must be positive: \(url.path)")
             }
             let digest = try await fileSHA256(url)
             let asset = AVURLAsset(url: url)
@@ -274,7 +275,13 @@ private extension RunnerPosePlugin {
                 suppliedWidth: Int(video.width),
                 suppliedHeight: Int(video.height)
             )
-            let frameCount = max(1, Int((duration * video.fps).rounded()))
+            let fps = try await videoFrameRate(asset: asset, suppliedFPS: video.fps)
+            if fps != video.fps {
+                notes.append(
+                    "camera \(video.cameraIndex): video file is \(fps) fps, request said \(video.fps); using the file"
+                )
+            }
+            let frameCount = max(1, Int((duration * fps).rounded()))
             let calibration = try mapCalibration(
                 video.calibration,
                 frameWidth: Double(dimensions.width),
@@ -285,7 +292,7 @@ private extension RunnerPosePlugin {
                 video: AnalysisVideo(
                     uri: url.absoluteString,
                     sha256: digest,
-                    fps: video.fps,
+                    fps: fps,
                     width: dimensions.width,
                     height: dimensions.height,
                     frameCount: frameCount,
@@ -345,7 +352,8 @@ private extension RunnerPosePlugin {
                 )
             ),
             comparisonGroupID: comparisonGroupID,
-            outputDirectory: outputDirectory
+            outputDirectory: outputDirectory,
+            notes: notes
         )
     }
 
@@ -460,6 +468,22 @@ private extension RunnerPosePlugin {
         } onCancel: {
             hashTask.cancel()
         }
+    }
+
+    /// The frame rate written in the video file, which Server reads too
+    /// (`cv2.CAP_PROP_FPS`). The upload form's FPS field is only a fallback for a
+    /// file that carries none: a 24 fps clip analysed as 60 fps ran 2.5x too fast.
+    static func videoFrameRate(asset: AVURLAsset, suppliedFPS: Double) async throws -> Double {
+        if let track = try await asset.loadTracks(withMediaType: .video).first {
+            let nominal = Double(try await track.load(.nominalFrameRate))
+            if nominal.isFinite, nominal > 0 {
+                return nominal
+            }
+        }
+        guard suppliedFPS > 0 else {
+            throw BridgeError.invalidVideo("Video fps must be positive: \(asset.url.path)")
+        }
+        return suppliedFPS
     }
 
     static func videoDimensions(

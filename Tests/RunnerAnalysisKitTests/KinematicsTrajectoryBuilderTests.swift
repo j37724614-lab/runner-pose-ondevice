@@ -113,10 +113,40 @@ final class KinematicsTrajectoryBuilderTests: XCTestCase {
         // test_compute_speed_from_bbox_map_characterization.py.
         XCTAssertEqual(result.frames[0].distanceM, 0.002, accuracy: 0.01)
         XCTAssertEqual(result.frames[10].distanceM, 1.321, accuracy: 0.02)
-        XCTAssertEqual(result.frames[10].speedMPS, 5.399, accuracy: 0.05)
-        XCTAssertEqual(result.frames[20].speedMPS, 14.982, accuracy: 0.05)
-        XCTAssertEqual(result.frames[30].accelerationMPS2, 23.042, accuracy: 0.1)
+        // Speed after Server's fitted starting speed and backward RTS pass (core/speed.py).
+        XCTAssertEqual(result.frames[10].speedMPS, 8.526, accuracy: 0.05)
+        XCTAssertEqual(result.frames[20].speedMPS, 15.965, accuracy: 0.05)
+        XCTAssertEqual(result.frames[30].accelerationMPS2, 22.861, accuracy: 0.1)
         XCTAssertEqual(result.frames[39].distanceM, 20.261, accuracy: 0.02)
+    }
+
+    func testRunnerAlreadyRunningStartsAtTheirSpeedNotZero() throws {
+        // 8 px a frame at 30 px/m and 24 fps is 6.4 m/s from the first frame. Started at 0 m/s the
+        // filter chased the position and overshot; Server fits the starting speed instead.
+        var request = requestWithCalibration(AnalysisCalibration(
+            startLine: [.init(x: 100, y: 250), .init(x: 100, y: 400)],
+            endLine: [.init(x: 700, y: 250), .init(x: 700, y: 400)],
+            distanceM: 20
+        ))
+        request.cameras[0].video.fps = 24
+        let frames = (0..<60).map { index -> Pose2DFrame in
+            let centerX = 100 + 8 * Double(index)
+            return poseFrame(
+                sourceFrame: index,
+                timestamp: Double(index) / 24,
+                bbox: .init(x1: centerX - 20, y1: 290, x2: centerX + 20, y2: 315)
+            )
+        }
+
+        let result = try ServerAlignedKinematicsProcessor().process(
+            pose2D: Analysis2DResult(frames: frames, durationSeconds: 0),
+            request: request
+        )
+
+        XCTAssertEqual(result.frames.count, 60)
+        for frame in result.frames {
+            XCTAssertEqual(frame.speedMPS, 6.4, accuracy: 0.05, "frame \(frame.sourceFrame)")
+        }
     }
 
     func testServerAlignedProcessorCarriesDistanceAcrossCameras() throws {

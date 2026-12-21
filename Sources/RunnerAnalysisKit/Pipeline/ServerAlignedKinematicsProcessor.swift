@@ -290,6 +290,34 @@ private extension ServerAlignedKinematicsProcessor {
         return output
     }
 
+    /// Server `INITIAL_SPEED_WINDOW_S`: the first quarter second of distance gives the starting speed.
+    static let initialSpeedWindowSeconds = 0.25
+
+    /// Server `_initial_velocity`: slope of a straight-line fit of the first
+    /// `initialSpeedWindowSeconds` of distance (at least 5 samples), never negative.
+    /// The runner is usually already running when the camera first sees them.
+    static func initialVelocity(distance: [Double], fps: Double) -> Double {
+        let window = Int((initialSpeedWindowSeconds * fps).rounded(.toNearestOrEven))
+        let count = min(distance.count, max(5, window))
+        guard count >= 2, fps > 0 else { return 0 }
+        let seconds = (0..<count).map { Double($0) / fps }
+        let values = Array(distance.prefix(count))
+        let meanT = seconds.reduce(0, +) / Double(count)
+        let meanD = values.reduce(0, +) / Double(count)
+        var covariance = 0.0
+        var variance = 0.0
+        for index in 0..<count {
+            covariance += (seconds[index] - meanT) * (values[index] - meanD)
+            variance += (seconds[index] - meanT) * (seconds[index] - meanT)
+        }
+        guard variance > 0 else { return 0 }
+        return max(0, covariance / variance)
+    }
+
+    /// Server `_kalman_velocity_acceleration`: a constant-acceleration Kalman filter over the
+    /// smoothed distance followed by a backward Rauch-Tung-Striebel pass. `initialVelocity`
+    /// carries the previous camera's speed across a hand-off; without one (0) the starting
+    /// speed is fitted from the first frames.
     static func kalmanVelocityAcceleration(
         distance: [Double],
         fps: Double,
@@ -309,23 +337,27 @@ private extension ServerAlignedKinematicsProcessor {
             [0.0, 1.0, dt],
             [0.0, 0.0, 1.0],
         ]
-        let processNoise = [0.001, 0.01, 0.15]
-        var state = [distance[0], initialVelocity, initialAcceleration]
+        let processNoise = diagonal([0.001, 0.01, 0.15])
+        let handedOver = initialVelocity != 0
+        let startVelocity = handedOver
+            ? initialVelocity
+            : Self.initialVelocity(distance: distance, fps: fps)
+        var state = [distance[0], startVelocity, initialAcceleration]
         var covariance = [
             [1.0, 0.0, 0.0],
-            [0.0, initialVelocity == 0 ? 1.0 : 0.1, 0.0],
+            [0.0, handedOver ? 0.1 : 1.0, 0.0],
             [0.0, 0.0, initialAcceleration == 0 ? 100.0 : 1.0],
         ]
-        var velocities: [Double] = []
-        var accelerations: [Double] = []
-        velocities.reserveCapacity(distance.count)
-        accelerations.reserveCapacity(distance.count)
+        var filteredStates: [[Double]] = []
+        var filteredCovariances: [[[Double]]] = []
+        filteredStates.reserveCapacity(distance.count)
+        filteredCovariances.reserveCapacity(distance.count)
 
         for index in distance.indices {
             state = multiply(transition, state)
             covariance = add(
                 multiply(multiply(transition, covariance), transpose(transition)),
-                diagonal(processNoise)
+                processNoise
             )
             let measurementNoise = 0.15 / min(1, max(0.05, confidence[index]))
             let innovation = distance[index] - state[0]
@@ -338,10 +370,56 @@ private extension ServerAlignedKinematicsProcessor {
                     covariance[row][column] -= gain[row] * firstRow[column]
                 }
             }
-            velocities.append(max(0, state[1]))
-            accelerations.append(state[2])
+            filteredStates.append(state)
+            filteredCovariances.append(covariance)
         }
-        return (velocities, accelerations)
+
+        // Backward RTS pass (filterpy `rts_smoother`): the analysis runs after the fact, so the
+        // whole clip shapes every frame and the curve neither lags nor overshoots.
+        var smoothedStates = filteredStates
+        var smoothedCovariances = filteredCovariances
+        for index in stride(from: distance.count - 2, through: 0, by: -1) {
+            let predictedCovariance = add(
+                multiply(multiply(transition, filteredCovariances[index]), transpose(transition)),
+                processNoise
+            )
+            guard let inversePredicted = inverse3x3(predictedCovariance) else { continue }
+            let smootherGain = multiply(
+                multiply(filteredCovariances[index], transpose(transition)),
+                inversePredicted
+            )
+            let predictedState = multiply(transition, filteredStates[index])
+            let stateCorrection = multiply(
+                smootherGain,
+                zip(smoothedStates[index + 1], predictedState).map { $0 - $1 }
+            )
+            smoothedStates[index] = zip(filteredStates[index], stateCorrection).map { $0 + $1 }
+            let covarianceDifference = zip(smoothedCovariances[index + 1], predictedCovariance).map {
+                smoothedRow, predictedRow in zip(smoothedRow, predictedRow).map { $0 - $1 }
+            }
+            smoothedCovariances[index] = add(
+                filteredCovariances[index],
+                multiply(multiply(smootherGain, covarianceDifference), transpose(smootherGain))
+            )
+        }
+        return (
+            smoothedStates.map { max(0, $0[1]) },
+            smoothedStates.map { $0[2] }
+        )
+    }
+
+    static func inverse3x3(_ m: [[Double]]) -> [[Double]]? {
+        let cofactor00 = m[1][1] * m[2][2] - m[1][2] * m[2][1]
+        let cofactor01 = m[1][2] * m[2][0] - m[1][0] * m[2][2]
+        let cofactor02 = m[1][0] * m[2][1] - m[1][1] * m[2][0]
+        let determinant = m[0][0] * cofactor00 + m[0][1] * cofactor01 + m[0][2] * cofactor02
+        guard determinant.isFinite, abs(determinant) > 1e-300 else { return nil }
+        let inv = 1 / determinant
+        return [
+            [cofactor00 * inv, (m[0][2] * m[2][1] - m[0][1] * m[2][2]) * inv, (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * inv],
+            [cofactor01 * inv, (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * inv, (m[0][2] * m[1][0] - m[0][0] * m[1][2]) * inv],
+            [cofactor02 * inv, (m[0][1] * m[2][0] - m[0][0] * m[2][1]) * inv, (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * inv],
+        ]
     }
 
     static func multiply(_ lhs: [[Double]], _ rhs: [Double]) -> [Double] {
