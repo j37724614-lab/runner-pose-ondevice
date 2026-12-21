@@ -168,7 +168,10 @@ public actor MotionAGFormer3DProcessor: Analysis3DProcessing {
                 imageWidth: camera.video.width,
                 imageHeight: camera.video.height
             ) else { continue }
-            let h36m = source.map { crop.inCropCoordinates(Self.convertWholeBody23ToH36M17($0), from: $0) }
+            let h36m = Self.cleaned(
+                source.map { crop.inCropCoordinates(Self.convertWholeBody23ToH36M17($0), from: $0) },
+                boxHeights: source.map { RunnerCrop.box($0).map { $0.y2 - $0.y1 } ?? 0 }
+            )
             for window in Self.windows(frames: h36m) {
                 try Task.checkCancellation()
                 let normalized = Self.normalizedInput(
@@ -318,6 +321,24 @@ extension MotionAGFormer3DProcessor {
                 return nil
             }
             return Pose2DBoundingBox(x1: minX, y1: minY, x2: maxX, y2: maxY)
+        }
+    }
+
+    /// Server's 2D cleanup (Keypoint2DCleanup) over one camera's frames in crop pixels;
+    /// confidences stay as they are.
+    static func cleaned(_ frames: [H36M2DFrame], boxHeights: [Double]) -> [H36M2DFrame] {
+        let points = frames.map { frame in
+            (0..<jointCount).map { SIMD2(Double(frame.values[$0 * 3]), Double(frame.values[$0 * 3 + 1])) }
+        }
+        let scores = frames.map { frame in (0..<jointCount).map { Double(frame.values[$0 * 3 + 2]) } }
+        let cleanedPoints = Keypoint2DCleanup.clean(points: points, scores: scores, boxHeights: boxHeights)
+        return zip(frames, cleanedPoints).map { frame, joints in
+            var cleanedFrame = frame
+            for (joint, point) in joints.enumerated() {
+                cleanedFrame.values[joint * 3] = Float(point.x)
+                cleanedFrame.values[joint * 3 + 1] = Float(point.y)
+            }
+            return cleanedFrame
         }
     }
 
@@ -615,61 +636,7 @@ enum AnalysisAngleCalculator {
         window: Int,
         polynomialOrder: Int
     ) -> [Double] {
-        precondition(window > polynomialOrder && !window.isMultiple(of: 2))
-        guard values.count >= window else { return values }
-        let half = window / 2
-        let columns = polynomialOrder + 1
-        var normal = Array(repeating: Array(repeating: 0.0, count: columns), count: columns)
-        for x in -half...half {
-            let powers = (0..<columns).map { pow(Double(x), Double($0)) }
-            for row in 0..<columns {
-                for column in 0..<columns {
-                    normal[row][column] += powers[row] * powers[column]
-                }
-            }
-        }
-        guard let inverse = invert(normal) else { return values }
-        let coefficients = (-half...half).map { x in
-            (0..<columns).reduce(0.0) {
-                $0 + inverse[0][$1] * pow(Double(x), Double($1))
-            }
-        }
-        return values.indices.map { index in
-            coefficients.enumerated().reduce(0.0) { sum, item in
-                let candidate = index + item.offset - half
-                let mirrored: Int
-                if candidate < 0 {
-                    mirrored = -candidate
-                } else if candidate >= values.count {
-                    mirrored = 2 * values.count - candidate - 2
-                } else {
-                    mirrored = candidate
-                }
-                return sum + item.element * values[mirrored]
-            }
-        }
-    }
-
-    private static func invert(_ matrix: [[Double]]) -> [[Double]]? {
-        let count = matrix.count
-        var augmented = matrix.enumerated().map { row, values in
-            values + (0..<count).map { row == $0 ? 1.0 : 0.0 }
-        }
-        for column in 0..<count {
-            guard let pivotRow = (column..<count).max(by: {
-                abs(augmented[$0][column]) < abs(augmented[$1][column])
-            }), abs(augmented[pivotRow][column]) > 1e-12 else { return nil }
-            augmented.swapAt(column, pivotRow)
-            let pivot = augmented[column][column]
-            for item in 0..<(2 * count) { augmented[column][item] /= pivot }
-            for row in 0..<count where row != column {
-                let factor = augmented[row][column]
-                for item in 0..<(2 * count) {
-                    augmented[row][item] -= factor * augmented[column][item]
-                }
-            }
-        }
-        return augmented.map { Array($0[count..<(2 * count)]) }
+        SavitzkyGolay.smooth(values, window: window, polynomialOrder: polynomialOrder)
     }
 }
 
