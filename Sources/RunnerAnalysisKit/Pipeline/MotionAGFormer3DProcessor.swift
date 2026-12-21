@@ -24,7 +24,7 @@ public actor CoreMLMotionAGFormerPredictor: MotionAGFormerPredicting {
     private let mlModel: MLModel
     public nonisolated let model: AnalysisModelDescriptor?
 
-    public init(modelURL: URL, computeUnits: MLComputeUnits = .all) throws {
+    public init(modelURL: URL, computeUnits: MLComputeUnits = .cpuAndNeuralEngine) throws {
         model = try ModelFingerprint.descriptor(
             name: Self.resourceName,
             url: modelURL,
@@ -41,7 +41,7 @@ public actor CoreMLMotionAGFormerPredictor: MotionAGFormerPredicting {
         mlModel = try MLModel(contentsOf: compiledURL, configuration: configuration)
     }
 
-    public static func bundled(computeUnits: MLComputeUnits = .all) throws -> CoreMLMotionAGFormerPredictor {
+    public static func bundled(computeUnits: MLComputeUnits = .cpuAndNeuralEngine) throws -> CoreMLMotionAGFormerPredictor {
         try CoreMLMotionAGFormerPredictor(
             modelURL: MotionAGFormerResources.locate(Self.resourceName),
             computeUnits: computeUnits
@@ -92,7 +92,7 @@ public actor CoreMLMotionAGFormerPredictor: MotionAGFormerPredicting {
 public struct OnDemandMotionAGFormer3DProcessor: Analysis3DProcessing {
     private let computeUnits: MLComputeUnits
 
-    public init(computeUnits: MLComputeUnits = .all) {
+    public init(computeUnits: MLComputeUnits = .cpuAndNeuralEngine) {
         self.computeUnits = computeUnits
     }
 
