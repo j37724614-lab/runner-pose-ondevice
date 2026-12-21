@@ -275,13 +275,19 @@ private extension RunnerPosePlugin {
                 suppliedWidth: Int(video.width),
                 suppliedHeight: Int(video.height)
             )
-            let fps = try await videoFrameRate(asset: asset, suppliedFPS: video.fps)
+            let measured = try await VideoFrameRate.measure(url)
+            let fps: Double
+            if let measured {
+                fps = measured.fps
+            } else {
+                fps = try await videoFrameRate(asset: asset, suppliedFPS: video.fps)
+            }
             if fps != video.fps {
                 notes.append(
                     "camera \(video.cameraIndex): video file is \(fps) fps, request said \(video.fps); using the file"
                 )
             }
-            let frameCount = max(1, Int((duration * fps).rounded()))
+            let frameCount = measured?.frameCount ?? max(1, Int((duration * fps).rounded()))
             let calibration = try mapCalibration(
                 video.calibration,
                 frameWidth: Double(dimensions.width),
@@ -470,9 +476,9 @@ private extension RunnerPosePlugin {
         }
     }
 
-    /// The frame rate written in the video file, which Server reads too
-    /// (`cv2.CAP_PROP_FPS`). The upload form's FPS field is only a fallback for a
-    /// file that carries none: a 24 fps clip analysed as 60 fps ran 2.5x too fast.
+    /// Fallback when the samples carry no timing (`VideoFrameRate.measure` is what Server
+    /// reads): the header's nominal rate, then the upload form's FPS field for a file that
+    /// carries none. A 24 fps clip analysed as 60 fps ran 2.5x too fast.
     static func videoFrameRate(asset: AVURLAsset, suppliedFPS: Double) async throws -> Double {
         if let track = try await asset.loadTracks(withMediaType: .video).first {
             let nominal = Double(try await track.load(.nominalFrameRate))
