@@ -218,10 +218,15 @@ def _verify_patched_model_matches_reference(
     return max_abs_delta
 
 
-def run_spike(variant_name: str) -> dict:
+def output_dir(variant_name: str, precision: str) -> Path:
+    """fp16 keeps the original folder (the models-v1 package came from there)."""
+    return OUTPUT_ROOT / (variant_name if precision == "fp16" else f"{variant_name}_{precision}")
+
+
+def run_spike(variant_name: str, precision: str = "fp32") -> dict:
     variant = VARIANTS[variant_name]
     n_frames = variant["n_frames"]
-    out_dir = OUTPUT_ROOT / variant_name
+    out_dir = output_dir(variant_name, precision)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     result: dict = {
@@ -229,6 +234,7 @@ def run_spike(variant_name: str) -> dict:
         "config": str(variant["config"]),
         "checkpoint": str(variant["checkpoint"]),
         "n_frames": n_frames,
+        "compute_precision": precision,
         "torch_version": torch.__version__,
     }
 
@@ -280,6 +286,11 @@ def run_spike(variant_name: str) -> dict:
             outputs=[ct.TensorType(name="pose3d_output")],
             minimum_deployment_target=ct.target.iOS16,
             compute_units=ct.ComputeUnit.ALL,
+            # fp16 (the mlprogram default) overflows in MotionAGFormer's LayerNorm/softmax and
+            # returns NaN on device (iPad, 2026-12-21). fp32 matches the Server's PyTorch run.
+            compute_precision=(
+                ct.precision.FLOAT32 if precision == "fp32" else ct.precision.FLOAT16
+            ),
             convert_to="mlprogram",
         )
         mlpackage_path = out_dir / "model.mlpackage"
@@ -311,10 +322,11 @@ def run_spike(variant_name: str) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--variant", choices=sorted(VARIANTS), required=True)
+    parser.add_argument("--precision", choices=["fp32", "fp16"], default="fp32")
     args = parser.parse_args()
 
-    result = run_spike(args.variant)
-    out_dir = OUTPUT_ROOT / args.variant
+    result = run_spike(args.variant, args.precision)
+    out_dir = output_dir(args.variant, args.precision)
     out_dir.mkdir(parents=True, exist_ok=True)
     result_path = out_dir / "spike_result.json"
     result_path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")

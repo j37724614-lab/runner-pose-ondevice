@@ -18,19 +18,31 @@ public extension MotionAGFormerPredicting {
     var model: AnalysisModelDescriptor? { nil }
 }
 
+/// Where MotionAGFormer runs. CPU only, so it computes in fp32 like the Server's PyTorch run:
+/// - the GPU path aborted the app while Core ML compiled the model for Metal (iPad15,3,
+///   iOS 27.2.1, 2026-12-21);
+/// - the Neural Engine computes in fp16 whatever the model's precision, and MotionAGFormer's
+///   LayerNorm/softmax overflow there: the first frame came back NaN (same iPad, same day).
+/// Use the fp32 package (`motionagformer_coreml_spike.py --precision fp32`).
+public enum MotionAGFormerComputeUnits {
+    public static let `default`: MLComputeUnits = .cpuOnly
+}
+
 public actor CoreMLMotionAGFormerPredictor: MotionAGFormerPredicting {
     public static let resourceName = "MotionAGFormerLarge243"
     public static let elementCount = 1 * 243 * 17 * 3
 
     private let mlModel: MLModel
+    private let computeUnits: MLComputeUnits
     public nonisolated let model: AnalysisModelDescriptor?
 
-    public init(modelURL: URL, computeUnits: MLComputeUnits = .cpuAndNeuralEngine) throws {
+    public init(modelURL: URL, computeUnits: MLComputeUnits = MotionAGFormerComputeUnits.default) throws {
         model = try ModelFingerprint.descriptor(
             name: Self.resourceName,
             url: modelURL,
             computeUnits: computeUnits
         )
+        self.computeUnits = computeUnits
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
         let compiledURL = try CompiledModelCache.url(for: modelURL)
@@ -38,7 +50,7 @@ public actor CoreMLMotionAGFormerPredictor: MotionAGFormerPredicting {
         mlModel = try MLModel(contentsOf: compiledURL, configuration: configuration)
     }
 
-    public static func bundled(computeUnits: MLComputeUnits = .cpuAndNeuralEngine) throws -> CoreMLMotionAGFormerPredictor {
+    public static func bundled(computeUnits: MLComputeUnits = MotionAGFormerComputeUnits.default) throws -> CoreMLMotionAGFormerPredictor {
         try CoreMLMotionAGFormerPredictor(
             modelURL: MotionAGFormerResources.locate(Self.resourceName),
             computeUnits: computeUnits
@@ -79,7 +91,15 @@ public actor CoreMLMotionAGFormerPredictor: MotionAGFormerPredicting {
                 "MotionAGFormer expected \(Self.elementCount) output values, got \(output.count)."
             )
         }
-        return (0..<output.count).map { output[$0].floatValue }
+        let values = (0..<output.count).map { output[$0].floatValue }
+        if let bad = values.firstIndex(where: { !$0.isFinite }) {
+            throw RunnerAnalysisError.processingFailed(
+                "MotionAGFormer returned a non-finite value (\(values[bad])) at output index \(bad) "
+                    + "with computeUnits=\(ModelFingerprint.label(computeUnits)); "
+                    + "an fp16 model or the Neural Engine overflows, use the fp32 package on CPU."
+            )
+        }
+        return values
     }
 }
 
@@ -89,7 +109,7 @@ public actor CoreMLMotionAGFormerPredictor: MotionAGFormerPredicting {
 public struct OnDemandMotionAGFormer3DProcessor: Analysis3DProcessing {
     private let computeUnits: MLComputeUnits
 
-    public init(computeUnits: MLComputeUnits = .cpuAndNeuralEngine) {
+    public init(computeUnits: MLComputeUnits = MotionAGFormerComputeUnits.default) {
         self.computeUnits = computeUnits
     }
 

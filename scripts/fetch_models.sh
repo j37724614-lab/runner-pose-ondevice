@@ -37,10 +37,11 @@ HRNET_RELEASE_TAG="${HRNET_RELEASE_TAG:-models-v1}"
 HRNET_URL="${HRNET_URL:-https://github.com/j37724614-lab/runner-pose-ondevice/releases/download/${HRNET_RELEASE_TAG}/HRNetRunnerWholeBody23.mlpackage.zip}"
 HRNET_SRC="${HRNET_SRC:-$SERVER_PIPELINE_ROOT/models/coreml/HRNetRunnerWholeBody23.mlpackage}"
 HRNET_JSON_SRC="${HRNET_JSON_SRC:-$SERVER_PIPELINE_ROOT/models/coreml/HRNetRunnerWholeBody23.conversion.json}"
-MOTIONAGFORMER_RELEASE_TAG="${MOTIONAGFORMER_RELEASE_TAG:-models-v1}"
+MOTIONAGFORMER_RELEASE_TAG="${MOTIONAGFORMER_RELEASE_TAG:-models-v2}"
 MOTIONAGFORMER_URL="${MOTIONAGFORMER_URL:-https://github.com/j37724614-lab/runner-pose-ondevice/releases/download/${MOTIONAGFORMER_RELEASE_TAG}/MotionAGFormerLarge243.mlpackage.zip}"
-MOTIONAGFORMER_SRC="${MOTIONAGFORMER_SRC:-$REPO_ROOT/report/motionagformer_coreml/large_h36m/model.mlpackage}"
-MOTIONAGFORMER_SHA256="${MOTIONAGFORMER_SHA256:-a8acff3fa52397272e5ff21625d02cce80957931f9e455a7653031b4ec43c007}"
+MOTIONAGFORMER_SRC="${MOTIONAGFORMER_SRC:-$REPO_ROOT/report/motionagformer_coreml/large_h36m_fp32/model.mlpackage}"
+# models-v2: fp32 (compute_precision FLOAT32). The models-v1 package was fp16 and returned NaN on device.
+MOTIONAGFORMER_SHA256="${MOTIONAGFORMER_SHA256:-552ea02e1227507d3a576c82a4b974961539d3f826de08b05b8ed87c07931a15}"
 
 # ---- args -----------------------------------------------------------------
 STAGE=1
@@ -124,6 +125,10 @@ fi
 # ---- MotionAGFormer large/H36M, fixed 243-frame Core ML package -----------
 MOTIONAGFORMER_DST="$MODELS_DIR/coreml/MotionAGFormerLarge243.mlpackage"
 motionagformer_ok=0
+if [[ -d "$MOTIONAGFORMER_DST" && "$(package_sha256 "$MOTIONAGFORMER_DST")" != "$MOTIONAGFORMER_SHA256" ]]; then
+  log "MotionAGFormer large/243: cached package is another version; replacing it with $MOTIONAGFORMER_RELEASE_TAG"
+  rm -rf "$MOTIONAGFORMER_DST"
+fi
 if [[ -d "$MOTIONAGFORMER_DST" ]]; then
   log "MotionAGFormer large/243: already present"
   motionagformer_ok=1
