@@ -11,7 +11,7 @@ scripts/fetch_models.sh --scales l
 open BenchApp/BenchApp.xcodeproj
 ```
 
-Xcode 專案和 `project.yml` 都從上一層的 `Package.swift` 引用 `RunnerPoseKit` 與 `RunnerAnalysisKit`。UltralyticsYOLO 由根套件的 SwiftPM 依賴解析。
+Xcode 專案和 `project.yml` 都從上一層的 `Package.swift` 引用 `RunnerPoseKit` 與 `RunnerAnalysisKit`。偵測器直接用 Core ML 執行 YOLO26 模型，不再依賴 UltralyticsYOLO 套件。
 
 ## 實機量測
 

@@ -33,8 +33,7 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
             try ModelFingerprint.descriptor(
                 name: resource.name,
                 url: resource.url,
-                // UltralyticsYOLO picks its own compute units. The pose estimator uses the config.
-                computeUnits: resource.name == config.detectorModel.rawValue ? nil : config.computeUnits
+                computeUnits: config.computeUnits
             )
         }
         var frames: [Pose2DFrame] = []

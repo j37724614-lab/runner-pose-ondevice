@@ -3,10 +3,7 @@ import CoreVideo
 import Foundation
 import Vision
 
-#if canImport(UltralyticsYOLO)
 import CoreImage
-import UltralyticsYOLO
-#endif
 
 /// One person box from the detector, in **source-frame pixels**.
 struct Detection {
@@ -67,115 +64,133 @@ extension PersonDetector {
     }
 }
 
-// MARK: - YOLO26 (Core ML, via UltralyticsYOLO)
+// MARK: - YOLO26 (Core ML)
 
-#if canImport(UltralyticsYOLO)
-/// Wraps the UltralyticsYOLO detector around a bundled `yolo26<scale>.mlpackage`.
+/// A bundled `yolo26<scale>.mlpackage` run through Vision, decoded by `YOLOEnd2EndDecoder`.
 ///
+/// Same model, same Vision aspect-fit resize and same box arithmetic as the UltralyticsYOLO
+/// package this replaces, so the boxes are the same. That package also drew every frame into
+/// an annotated `UIImage` (`predictOnImage` -> `drawYOLODetections`) that nothing read, and
+/// compiled the `.mlpackage` again on every load; this goes through `CompiledModelCache`.
 final class YOLO26Detector: PersonDetector {
+    /// Built once off the caller's task, then only used by this detector's sequential calls.
+    private struct Loaded: @unchecked Sendable {
+        var request: VNCoreMLRequest
+        var decoder: YOLOEnd2EndDecoder
+    }
+
     private let scale: DetectorModel
     private let config: Config
-    private let modelPath: String
-    private var yolo: YOLO?
-    private var loadingYOLO: YOLO?
-    private var loadTask: Task<YOLO, Error>?
+    private let modelURL: URL
+    private var loaded: Loaded?
+    private var loadTask: Task<Loaded, Error>?
 
     init(scale: DetectorModel, config: Config) throws {
         guard let name = scale.mlpackageName else {
             throw RunnerPoseError.detectorUnavailable(scale)
         }
         DebugLog.mark("YOLO init: locating \(name)")
-        let located = try ModelResources.locate(name)
         self.scale = scale
         self.config = config
-        self.modelPath = located.url.path
-        DebugLog.mark("YOLO init: model path \(self.modelPath)")
+        self.modelURL = try ModelResources.locate(name).url
+        DebugLog.mark("YOLO init: model path \(self.modelURL.path)")
     }
 
     func warmUp() async {
         DebugLog.mark("YOLO warmUp: begin")
-        _ = try? await loadYOLO()
+        _ = try? await load()
         DebugLog.mark("YOLO warmUp: end")
     }
 
     func detect(_ frame: CVPixelBuffer, frameSize: CGSize) async throws -> [Detection] {
         let start = Date()
-        DebugLog.mark("YOLO detect: begin frameSize=\(Int(frameSize.width))x\(Int(frameSize.height))")
-        let yolo = try await loadYOLO()
-        let result = yolo(CIImage(cvPixelBuffer: frame))
-        let detections: [Detection] = result.boxes.compactMap { box -> Detection? in
-            guard box.index == 0 || box.cls.lowercased() == "person" else { return nil }
-            let rect = box.xywh.standardized.intersection(CGRect(origin: .zero, size: frameSize))
+        let model = try await load()
+        let image = CIImage(cvPixelBuffer: frame)
+        try VNImageRequestHandler(ciImage: image, options: [:]).perform([model.request])
+        guard let output = (model.request.results as? [VNCoreMLFeatureValueObservation])?
+            .first?.featureValue.multiArrayValue else { return [] }
+        let boxes = Self.decode(output, with: model.decoder, imageSize: image.extent.size)
+        let frameRect = CGRect(origin: .zero, size: frameSize)
+        let detections: [Detection] = boxes.compactMap { box in
+            guard box.classIndex == 0 else { return nil }  // COCO class 0: person
+            let rect = CGRect(x: box.x1, y: box.y1, width: box.x2 - box.x1, height: box.y2 - box.y1)
+                .standardized.intersection(frameRect)
             guard rect.width > 0, rect.height > 0 else { return nil }
             return Detection(
-                box: BBox(
-                    x1: rect.minX,
-                    y1: rect.minY,
-                    x2: rect.maxX,
-                    y2: rect.maxY
-                ),
-                confidence: Double(box.conf)
+                box: BBox(x1: rect.minX, y1: rect.minY, x2: rect.maxX, y2: rect.maxY),
+                confidence: Double(box.confidence)
             )
         }
         DebugLog.mark(
-            "YOLO detect: end boxes=\(result.boxes.count) persons=\(detections.count) ms=\(Int(Date().timeIntervalSince(start) * 1000))"
+            "YOLO detect: end boxes=\(boxes.count) persons=\(detections.count) ms=\(Int(Date().timeIntervalSince(start) * 1000))"
         )
         return detections
     }
 
-    private func loadYOLO() async throws -> YOLO {
-        if let yolo {
-            DebugLog.mark("YOLO load: using cached model")
-            return yolo
-        }
-        if let loadTask {
-            DebugLog.mark("YOLO load: awaiting existing load task")
-            return try await loadTask.value
-        }
-
-        let task = Task<YOLO, Error> {
-            DebugLog.mark("YOLO load: begin path=\(self.modelPath)")
-            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<YOLO, Error>) in
-                let detector = YOLO(
-                    modelPath,
-                    task: .detect,
-                    useGpu: self.config.computeUnits != .cpuOnly,
-                    numItemsThreshold: 30
-                ) { result in
-                    switch result {
-                    case .success(let yolo):
-                        DebugLog.mark("YOLO load: success")
-                        yolo.setThresholds(confidence: self.config.detectorConf, iou: self.config.detectorIoU)
-                        continuation.resume(returning: yolo)
-                    case .failure(let error):
-                        DebugLog.mark("YOLO load: failure \(error)")
-                        continuation.resume(
-                            throwing: RunnerPoseError.modelLoadFailed(self.scale.rawValue, underlying: error)
-                        )
-                    }
+    /// Reads `[1, N, 6]` through its strides. Non-Float32 outputs go through the subscript
+    /// as contiguous values, as the package did.
+    static func decode(_ output: MLMultiArray, with decoder: YOLOEnd2EndDecoder, imageSize: CGSize) -> [YOLOEnd2EndDecoder.Box] {
+        let shape = output.shape.map(\.intValue)
+        guard shape.count == 3 else { return [] }
+        let (rows, fields) = (shape[1], shape[2])
+        if output.dataType == .float32 {
+            let strides = output.strides.map(\.intValue)
+            return output.withUnsafeBufferPointer(ofType: Float.self) { values in
+                decoder.decode(rows: rows, fields: fields, imageWidth: imageSize.width, imageHeight: imageSize.height) {
+                    values[$0 * strides[1] + $1 * strides[2]]
                 }
-                self.loadingYOLO = detector
-                detector.setThresholds(confidence: self.config.detectorConf, iou: self.config.detectorIoU)
+            }
+        }
+        return decoder.decode(rows: rows, fields: fields, imageWidth: imageSize.width, imageHeight: imageSize.height) {
+            output[$0 * fields + $1].floatValue
+        }
+    }
+
+    private func load() async throws -> Loaded {
+        if let loaded { return loaded }
+        if let loadTask { return try await loadTask.value }
+        let url = modelURL
+        let scale = scale
+        let computeUnits = config.computeUnits
+        let confidence = Float(config.detectorConf)
+        let task = Task.detached(priority: .userInitiated) { () throws -> Loaded in
+            DebugLog.mark("YOLO load: begin")
+            do {
+                let configuration = MLModelConfiguration()
+                configuration.computeUnits = computeUnits
+                let model = try MLModel(contentsOf: try CompiledModelCache.url(for: url), configuration: configuration)
+                guard let input = model.modelDescription.inputDescriptionsByName.values
+                    .compactMap(\.imageConstraint).first,
+                    let outputShape = model.modelDescription.outputDescriptionsByName.values
+                    .compactMap({ $0.multiArrayConstraint?.shape.map(\.intValue) }).first,
+                    outputShape.count == 3, outputShape[2] >= 5, outputShape[2] < outputShape[1] else {
+                    throw RunnerPoseError.detectorUnavailable(scale)  // not a YOLO26 end-to-end export
+                }
+                let request = VNCoreMLRequest(model: try VNCoreMLModel(for: model))
+                request.imageCropAndScaleOption = .scaleFit
+                DebugLog.mark("YOLO load: success")
+                return Loaded(
+                    request: request,
+                    decoder: YOLOEnd2EndDecoder(
+                        modelWidth: input.pixelsWide,
+                        modelHeight: input.pixelsHigh,
+                        confidenceThreshold: confidence
+                    )
+                )
+            } catch let error as RunnerPoseError {
+                throw error
+            } catch {
+                DebugLog.mark("YOLO load: failure \(error)")
+                throw RunnerPoseError.modelLoadFailed(scale.rawValue, underlying: error)
             }
         }
         loadTask = task
-
-        do {
-            let loaded = try await task.value
-            yolo = loaded
-            loadingYOLO = nil
-            loadTask = nil
-            DebugLog.mark("YOLO load: cached loaded model")
-            return loaded
-        } catch {
-            loadingYOLO = nil
-            loadTask = nil
-            DebugLog.mark("YOLO load: threw \(error)")
-            throw error
-        }
+        defer { loadTask = nil }
+        let model = try await task.value
+        loaded = model
+        return model
     }
 }
-#endif
 
 // MARK: - Apple Vision (optional comparison; free, no AGPL)
 
@@ -224,11 +239,7 @@ enum DetectorFactory {
             if #available(iOS 15.0, macOS 12.0, *) { return VisionHumanDetector(config: config) }
             throw RunnerPoseError.detectorUnavailable(.visionHuman)
         default:
-            #if canImport(UltralyticsYOLO)
             return try YOLO26Detector(scale: config.detectorModel, config: config)
-            #else
-            throw RunnerPoseError.detectorUnavailable(config.detectorModel)
-            #endif
         }
     }
 }

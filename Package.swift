@@ -66,24 +66,9 @@ let package = Package(
         .library(name: "RunnerAnalysisKit", targets: ["RunnerAnalysisKit"]),
         .library(name: "LongJumpKit", targets: ["LongJumpKit"]),
     ],
-    dependencies: [
-        // Ultralytics YOLO Swift package — provides the YOLO26 Core ML detector wrapper.
-        // Pinned < 9.0 per 規劃書 §02 (API break at 9.x).
-        .package(
-            url: "https://github.com/ultralytics/yolo-ios-app.git",
-            "8.3.0" ..< "9.0.0"
-        ),
-    ],
     targets: [
         .target(
             name: "RunnerPoseKit",
-            dependencies: [
-                .product(
-                    name: "UltralyticsYOLO",
-                    package: "yolo-ios-app",
-                    condition: .when(platforms: [.iOS])
-                ),
-            ],
             // Drop the .mlpackage files into Sources/RunnerPoseKit/Resources/ on the Mac.
             // They are .gitignore'd (large binaries) — see Resources/README.md.
             resources: runnerPoseResources

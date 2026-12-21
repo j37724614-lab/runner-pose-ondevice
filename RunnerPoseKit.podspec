@@ -10,7 +10,6 @@ Pod::Spec.new do |s|
   s.resource_bundles = {
     'RunnerPoseKitResources' => ['Sources/RunnerPoseKit/Resources/**/*']
   }
-  s.dependency 'UltralyticsYOLO', '>= 8.3.0', '< 9.0.0'
   s.ios.deployment_target = '16.0'
   s.swift_version = '5.9'
 end
