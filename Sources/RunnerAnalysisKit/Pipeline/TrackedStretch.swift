@@ -4,7 +4,9 @@ import Foundation
 /// and end lines. Server's tracker (core/tracking/pass2_render.py, `_track_position_status`)
 /// projects the bottom centre of the runner's box onto the start -> end direction. Frames
 /// before the start line are skipped; the first frame past the end line ends the camera.
-/// Frames without a detection between two kept frames stay (Server bridges them); those
+/// A frame without a detection between two kept frames stays, with a box interpolated
+/// between its neighbours' and marked as bridged (`_flush_pending_missing`), so speed counts it
+/// with Server's 0.7 confidence and the run time includes it. Frames without a detection
 /// before the first or after the last kept frame are dropped.
 ///
 /// The 2D stage runs on every frame where it finds the runner, a few before the start line
@@ -71,11 +73,38 @@ enum TrackedStretch {
                 let along = progress(of: box)
                 if along < 0 { continue }
                 if along > pixelSpan { break }
-                kept += pending
+                if let previous = kept.last?.bbox {
+                    kept += Self.bridged(pending, from: previous, to: box)
+                }
                 pending.removeAll()
                 kept.append(frame)
             }
             return kept
+        }
+
+        /// The missed frames between two detections, each given Server's linearly interpolated
+        /// box (core/tracking/crop._interpolate_bbox: integer boxes, `np.rint`).
+        static func bridged(
+            _ missed: [Pose2DFrame],
+            from left: Pose2DBoundingBox,
+            to right: Pose2DBoundingBox
+        ) -> [Pose2DFrame] {
+            missed.enumerated().map { offset, frame in
+                let ratio = Double(offset + 1) / Double(missed.count + 1)
+                func between(_ a: Double, _ b: Double) -> Double {
+                    let a = Double(Int(a)), b = Double(Int(b))
+                    return (a + ratio * (b - a)).rounded(.toNearestOrEven)
+                }
+                var frame = frame
+                frame.bbox = Pose2DBoundingBox(
+                    x1: between(left.x1, right.x1),
+                    y1: between(left.y1, right.y1),
+                    x2: between(left.x2, right.x2),
+                    y2: between(left.y2, right.y2)
+                )
+                frame.bboxExtrapolated = true
+                return frame
+            }
         }
     }
 }

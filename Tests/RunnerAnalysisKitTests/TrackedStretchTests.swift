@@ -24,6 +24,38 @@ final class TrackedStretchTests: XCTestCase {
 
         XCTAssertEqual(kept.map(\.sourceFrame), [23, 60, 86, 97, 98])
         XCTAssertFalse(kept[2].valid, "the missed frame between kept frames stays, as Server bridges it")
+        XCTAssertNotNil(kept[2].bbox)
+        XCTAssertTrue(kept[2].bboxExtrapolated)
+    }
+
+    /// Session fc3e06f7: the iPad missed frame 86 between 85 and 87, which Server detected.
+    /// Server's interpolation of the same two boxes (np.rint of the integer boxes).
+    func testMissedFrameGetsServersInterpolatedBox() {
+        let missed = [frame(86, box: nil)]
+
+        let bridged = TrackedStretch.Stretch.bridged(
+            missed,
+            from: .init(x1: 265.25, y1: 332.5, x2: 338.25, y2: 427.5),
+            to: .init(x1: 242.75, y1: 338, x2: 283.75, y2: 433)
+        )
+
+        XCTAssertEqual(bridged.map(\.bbox), [.init(x1: 254, y1: 335, x2: 310, y2: 430)])
+        XCTAssertEqual(bridged.map(\.bboxExtrapolated), [true])
+        XCTAssertEqual(bridged.map(\.valid), [false], "no pose was estimated on the bridged frame")
+    }
+
+    func testLongerGapIsInterpolatedEvenly() {
+        let bridged = TrackedStretch.Stretch.bridged(
+            [frame(2, box: nil), frame(3, box: nil)],
+            from: .init(x1: 100.75, y1: 350.5, x2: 140.9, y2: 450.2),
+            to: .init(x1: 200.5, y1: 351.9, x2: 241.25, y2: 452.75)
+        )
+
+        // numpy: np.rint(left + k / 3 * (right - left)) on the integer boxes, k = 1, 2.
+        XCTAssertEqual(bridged.map(\.bbox), [
+            .init(x1: 133, y1: 350, x2: 174, y2: 451),
+            .init(x1: 167, y1: 351, x2: 207, y2: 451),
+        ])
     }
 
     func testMissedFramesOutsideTheStretchAreDropped() {
