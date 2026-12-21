@@ -971,6 +971,26 @@ public struct AnalysisKinematicsResult: Sendable, Equatable {
     public var maximumSpeedMPS: Double? {
         frames.map(\.speedMPS).max()
     }
+
+    /// The runner's time, as Server's `total_time_seconds` (final_export._total_time_seconds):
+    /// the tracked stream from its first frame through the last kinematics frame, each frame
+    /// lasting 1/fps of its own camera. One camera: frame count / fps. Not the analysis time.
+    public func runTimeSeconds(fpsByCamera: [Int: Double]) -> Double? {
+        guard let last = frames.map(\.absoluteFrame).max(), last >= 0 else { return nil }
+        let cameraOfFrame = Dictionary(
+            frames.map { ($0.absoluteFrame, $0.cameraIndex) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var camera = frames.min { $0.absoluteFrame < $1.absoluteFrame }?.cameraIndex ?? 0
+        var seconds = 0.0
+        for frame in 0...last {
+            // A stream frame without a sample stays with the camera before it.
+            camera = cameraOfFrame[frame] ?? camera
+            guard let fps = fpsByCamera[camera], fps > 0 else { return nil }
+            seconds += 1 / fps
+        }
+        return seconds
+    }
 }
 
 public enum AnalysisDetectedLegSource: String, Codable, Sendable {

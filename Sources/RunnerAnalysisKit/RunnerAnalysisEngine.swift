@@ -291,10 +291,14 @@ public actor RunnerAnalysisEngine {
 
             resourceSampler.setStage(.export)
             emit(event(.export, .started))
-            let totalTime = result2D.durationSeconds
-                + (result3D?.durationSeconds ?? 0)
-                + (storedKinematics?.durationSeconds ?? 0)
-                + gaitResult.durationSeconds
+            // Server's total_time_seconds is the runner's time over the tracked frames, and the
+            // contract writes 0 when speed was not computed. Analysis time is in the stage durations.
+            let totalTime = storedKinematics?.runTimeSeconds(
+                fpsByCamera: Dictionary(
+                    stageRequest.cameras.map { ($0.cameraIndex, $0.video.fps) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+            ) ?? 0
             var warnings = (result3D?.warnings ?? [])
                 + kinematicsResult.warnings
                 + gaitResult.warnings

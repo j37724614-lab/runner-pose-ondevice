@@ -140,7 +140,12 @@ final class RunnerAnalysisEngineTests: XCTestCase {
         XCTAssertNotNil(storedPose3D)
         let manifest = await store.manifest
         XCTAssertEqual(manifest?.stages.first { $0.name == .pose3d }?.status, .completed)
-        XCTAssertGreaterThanOrEqual(manifest?.summary.totalTimeSeconds ?? 0, 1.5)
+        // Total time is the runner's time from the kinematics, never the processing time.
+        let kinematics = await store.kinematics
+        XCTAssertEqual(
+            manifest?.summary.totalTimeSeconds,
+            kinematics?.runTimeSeconds(fpsByCamera: [0: 60]) ?? 0
+        )
     }
 
     func testManifestRecordsModelsFrom2DAnd3DResults() async throws {
@@ -243,6 +248,7 @@ private actor SuspendedProcessor: Analysis2DProcessing {
 private actor MemoryStore: AnalysisResultStoring {
     private(set) var manifest: AnalysisResultManifest?
     private(set) var pose3D: Analysis3DResult?
+    private(set) var kinematics: AnalysisKinematicsResult?
 
     func finalize(
         manifest: AnalysisResultManifest,
@@ -254,6 +260,7 @@ private actor MemoryStore: AnalysisResultStoring {
     ) async throws -> StoredAnalysisResult {
         self.manifest = manifest
         self.pose3D = pose3D
+        self.kinematics = kinematics
         return StoredAnalysisResult(
             bundleURL: URL(fileURLWithPath: "/tmp/analysis-result"),
             manifest: manifest

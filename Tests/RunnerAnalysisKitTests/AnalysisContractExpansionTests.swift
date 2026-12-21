@@ -111,3 +111,66 @@ final class AnalysisContractExpansionTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(AnalysisKinematicsFrame.self, from: data), frame)
     }
 }
+
+final class RunTimeTests: XCTestCase {
+    /// Server session d23fb76e: 76 tracked frames at 24 fps gave total_time_seconds 3.1667.
+    func testRunTimeIsTrackedFramesOverFrameRateLikeServer() throws {
+        let result = AnalysisKinematicsResult(
+            frames: (0..<76).map { kinematicsFrame(camera: 0, absolute: $0) },
+            durationSeconds: 9.9
+        )
+
+        let seconds = try XCTUnwrap(result.runTimeSeconds(fpsByCamera: [0: 24]))
+
+        XCTAssertEqual(seconds, 76.0 / 24.0, accuracy: 1e-12)
+    }
+
+    /// Each camera's frames last 1/fps of that camera (core/camera_time.sequence_start_times).
+    func testRunTimeAddsEachCamerasOwnFrameDuration() throws {
+        let result = AnalysisKinematicsResult(
+            frames: (0..<3).map { kinematicsFrame(camera: 0, absolute: $0) }
+                + [3, 5].map { kinematicsFrame(camera: 1, absolute: $0) },
+            durationSeconds: 0
+        )
+
+        let seconds = try XCTUnwrap(result.runTimeSeconds(fpsByCamera: [0: 24, 1: 60]))
+
+        // Frame 4 has no sample and stays with camera 1.
+        XCTAssertEqual(seconds, 3.0 / 24.0 + 3.0 / 60.0, accuracy: 1e-12)
+    }
+
+    func testRunTimeIsMissingWithoutFramesOrFrameRate() {
+        XCTAssertNil(AnalysisKinematicsResult(frames: [], durationSeconds: 1).runTimeSeconds(fpsByCamera: [0: 24]))
+        XCTAssertNil(AnalysisKinematicsResult(
+            frames: [kinematicsFrame(camera: 0, absolute: 0)],
+            durationSeconds: 1
+        ).runTimeSeconds(fpsByCamera: [:]))
+    }
+
+    private func kinematicsFrame(camera: Int, absolute: Int) -> AnalysisKinematicsFrame {
+        AnalysisKinematicsFrame(
+            cameraIndex: camera,
+            cameraFrame: absolute,
+            sourceFrame: absolute,
+            absoluteFrame: absolute,
+            timestampSeconds: 0,
+            distanceM: 0,
+            rawDistanceM: nil,
+            smoothDistanceM: 0,
+            speedMPS: 0,
+            accelerationMPS2: 0,
+            speedModeUsed: "homography",
+            pixelDistanceM: nil,
+            pixelSpeedMPS: nil,
+            pixelAccelerationMPS2: nil,
+            homographyDistanceM: nil,
+            homographySpeedMPS: nil,
+            homographyAccelerationMPS2: nil,
+            imagePointX: 0,
+            imagePointY: 0,
+            isInterpolated: false,
+            interpolationGapLength: 0,
+            confidence: 1
+        )
+    }
+}
