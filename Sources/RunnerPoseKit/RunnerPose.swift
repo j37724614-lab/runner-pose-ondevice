@@ -65,6 +65,12 @@ public struct BBox: Sendable, Equatable {
         self.x1 = x1; self.y1 = y1; self.x2 = x2; self.y2 = y2
     }
 
+    /// Each edge truncated towards zero, as Server's `map(int, box)`.
+    public var truncatedToPixels: BBox {
+        BBox(x1: x1.rounded(.towardZero), y1: y1.rounded(.towardZero),
+             x2: x2.rounded(.towardZero), y2: y2.rounded(.towardZero))
+    }
+
     public var width: Double { x2 - x1 }
     public var height: Double { y2 - y1 }
     public var centerX: Double { x1 + width * 0.5 }

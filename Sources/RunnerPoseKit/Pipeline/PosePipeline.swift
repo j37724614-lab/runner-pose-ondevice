@@ -61,6 +61,10 @@ struct PosePipeline {
             "Pipeline: video info fps=\(videoInfo.nominalFPS) size=\(Int(videoInfo.frameSize.width))x\(Int(videoInfo.frameSize.height)) totalFrames=\(videoInfo.totalFrames)"
         )
         var tracker = BBoxTracker()
+        // Server's person tracking (pass1.py): every confident person box goes through ByteTrack,
+        // the runner is one track, and its box is the track's Kalman box truncated to pixels.
+        let personTracker = ByteTracker()
+        var runnerTrackID: Int?
         var poseCropTracker = PoseCropBoxTracker()
         var rows: [PerFrameRow] = []
         var emittedPoseCount = 0
@@ -157,15 +161,29 @@ struct PosePipeline {
                 let dets = try await detector.detect(frame.pixelBuffer, frameSize: frameSize)
                 detectMs = Double(DispatchTime.now().uptimeNanoseconds - dT0) / 1_000_000
                 DebugLog.mark("Pipeline: frame \(frame.frameIndex) detect end dets=\(dets.count) ms=\(Int(detectMs))")
-                if let runner = detector.pickRunner(
-                    dets,
+                typealias Candidate = (id: Int, detection: Detection)
+                let tracked: [ByteTracker.Track] = personTracker.update(
+                    dets.filter { $0.confidence >= config.detectorConf }
+                )
+                let tracks: [Candidate] = tracked
+                    .map { (id: $0.id, detection: Detection(box: $0.box.truncatedToPixels, confidence: $0.score)) }
+                    .filter { detector.qualifies($0.detection, config: config) }
+                // Once past the start line the runner stays the same track; before it, and when
+                // that track is gone, the rule that picked a detection picks a track.
+                var runner: Candidate? = crossedStart ? tracks.first(where: { $0.id == runnerTrackID }) : nil
+                if runner == nil, let picked = detector.pickRunner(
+                    tracks.map(\.detection),
                     near: crossedStart ? tracker.lastBox : nil,
                     frameSize: frameSize,
                     config: config,
                     preferNearestStart: !crossedStart
                 ) {
-                    tracker.observe(box: runner.box, frame: frame.frameIndex)
-                    box = runner.box
+                    runner = tracks.first(where: { $0.detection.box == picked.box })
+                }
+                if let runner {
+                    runnerTrackID = runner.id
+                    tracker.observe(box: runner.detection.box, frame: frame.frameIndex)
+                    box = runner.detection.box
                     detectionFrames += 1
                 } else {
                     tracker.reset()
@@ -197,7 +215,7 @@ struct PosePipeline {
             }
 
             // S3 — crop & warp
-            // Keep the raw detector box for output/ROI/kinematics. HRNet gets a
+            // Keep the runner's tracked box for output/ROI/kinematics. HRNet gets a
             // temporally stabilized crop so a one-frame tight detection does not crop limbs.
             let poseCropBox = modelSpec.output.kind == .simcc
                 ? box

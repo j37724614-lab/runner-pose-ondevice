@@ -22,6 +22,13 @@ protocol PersonDetector: AnyObject {
 }
 
 extension PersonDetector {
+    /// A box the runner may be: confident enough, tall enough, inside the lane region.
+    func qualifies(_ detection: Detection, config: Config) -> Bool {
+        detection.confidence >= config.detectorConf
+            && detection.box.height >= config.minBoxHeight
+            && (config.regionOfInterest?.contains(detection.box) ?? true)
+    }
+
     /// Pick the runner: the qualifying box nearest a hint (previous tracked centre),
     /// else the tallest. `nil` if none qualifies (S2 gate fails / prescan miss).
     func pickRunner(
@@ -31,11 +38,7 @@ extension PersonDetector {
         config: Config,
         preferNearestStart: Bool = false
     ) -> Detection? {
-        let qualifying = detections.filter {
-            $0.confidence >= config.detectorConf
-                && $0.box.height >= config.minBoxHeight
-                && (config.regionOfInterest?.contains($0.box) ?? true)
-        }
+        let qualifying = detections.filter { qualifies($0, config: config) }
         guard !qualifying.isEmpty else { return nil }
         if preferNearestStart, let region = config.regionOfInterest {
             return qualifying.min {

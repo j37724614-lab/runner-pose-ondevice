@@ -48,6 +48,8 @@ the runner in difficult frames. It is heavier on ANE, so the production default 
 The input size matters more than the scale. Session 37d03be0 (runner about 60 x 95 px in a
 1280 x 720 frame), PyTorch, mean IoU with Server's boxes: L@640 0.744 (the device gave 0.742),
 X@640 0.763, L@1280 0.792, X@1280 0.801; frame 86 scored 0.47 / 0.43 / 0.86 / 0.85.
+Those are raw detector boxes. Server's boxes are ByteTrack Kalman boxes; through the same
+tracker (Local's ByteTracker since this note) L@640 reaches 0.887 and L@1280 0.945.
 
 ## Notes
 
