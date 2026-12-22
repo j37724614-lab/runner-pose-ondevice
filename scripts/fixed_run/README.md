@@ -34,5 +34,6 @@ metrics the Compare screen shows. Everything stays in `~/fixed_run/runs/<time>/`
 bundle, `run.log` and `compare.log`; the server keeps its copy in `~/fixed_runs/<time>/` with
 `comparison.json`.
 
-Mac and iPad differ in Core ML hardware, so the Mac's 2D is close to the iPad's but not equal.
-Compare a Mac run with earlier Mac runs.
+On 2026-12-22 the Mac's 2D (Mac mini, Neural Engine) was identical to iPad (3)'s on all 78 frames
+with joints, so the accuracy numbers stand for the iPad's. The stage times do not: time on the
+iPad.
