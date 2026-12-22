@@ -25,6 +25,12 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
     public static func register(with registrar: FlutterPluginRegistrar) {
         let instance = RunnerPosePlugin(binaryMessenger: registrar.messenger())
         RunnerAnalysisHostApiSetup.setUp(binaryMessenger: registrar.messenger(), api: instance)
+        // Get the detector and the 2D model onto the Neural Engine while the app opens: from
+        // cold that took 3.5-4.4 s of the first analysis. An analysis started meanwhile waits
+        // for this load rather than starting another.
+        Task.detached(priority: .utility) {
+            await RunnerPose2DAdapter.preload()
+        }
     }
 
     func startAnalysis(

@@ -9,11 +9,15 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
     private let config: Config
 
     public init() {
+        self.config = Self.serverConfig()
+    }
+
+    /// Local analysis runs the Server's 2D model only. A build without the Mix B
+    /// package fails with modelResourceMissing instead of quietly using another model.
+    static func serverConfig() -> Config {
         var config = Config()
-        // Local analysis runs the Server's 2D model only. A build without the Mix B
-        // package fails with modelResourceMissing instead of quietly using another model.
         config.poseModelID = PoseModelCatalog.serverModelID
-        self.config = config
+        return config
     }
 
     public init(config: Config) {
@@ -24,6 +28,8 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
     private struct LoadedModels: Sendable {
         var engine: RunnerPoseEngine
         var descriptors: [AnalysisModelDescriptor]
+        /// Loaded by `preload()` when the app opened, not by an analysis.
+        var preloaded: Bool
         /// Seconds spent creating the models, warming them up and hashing their files.
         var buildSeconds: Double
         var warmUpSeconds: Double
@@ -32,47 +38,65 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
 
     private static let kept = KeptModel<LoadedModels>()
 
+    /// Loads the models an analysis with `init()` uses, so that the first analysis after the
+    /// app opens does not wait for them. An analysis that starts before this finishes waits
+    /// for it instead of loading again. Errors are left to that analysis to report.
+    public static func preload() async {
+        _ = try? await models(for: serverConfig(), preloaded: true)
+    }
+
+    private static func models(
+        for config: Config,
+        preloaded: Bool
+    ) async throws -> (value: LoadedModels, reused: Bool) {
+        try await kept.value(for: modelKey(config)) {
+            let started = Date()
+            let engine = try await RunnerPoseEngine(config: config)
+            let built = Date()
+            await engine.warmUp()
+            let warmed = Date()
+            let descriptors = try RunnerPoseEngine.modelResources(for: config).map { resource in
+                try ModelFingerprint.descriptor(
+                    name: resource.name,
+                    url: resource.url,
+                    computeUnits: config.computeUnits
+                )
+            }
+            return LoadedModels(
+                engine: engine,
+                descriptors: descriptors,
+                preloaded: preloaded,
+                buildSeconds: built.timeIntervalSince(started),
+                warmUpSeconds: warmed.timeIntervalSince(built),
+                fingerprintSeconds: Date().timeIntervalSince(warmed)
+            )
+        }
+    }
+
     public func process(request: AnalysisRequest) async throws -> Analysis2DResult {
         let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
         AnalysisBreadcrumbs.mark(
             "loading 2D models detector=\(config.detectorModel.rawValue) pose=\(config.poseModelID) "
                 + "computeUnits=\(ModelFingerprint.label(config.computeUnits))"
         )
-        let modelConfig = config
         let setupStarted = Date()
-        let (loaded, reused) = try await Self.kept.value(for: Self.modelKey(modelConfig)) {
-            let started = Date()
-            let engine = try await RunnerPoseEngine(config: modelConfig)
-            let built = Date()
-            await engine.warmUp()
-            let warmed = Date()
-            let descriptors = try RunnerPoseEngine.modelResources(for: modelConfig).map { resource in
-                try ModelFingerprint.descriptor(
-                    name: resource.name,
-                    url: resource.url,
-                    computeUnits: modelConfig.computeUnits
-                )
-            }
-            return LoadedModels(
-                engine: engine,
-                descriptors: descriptors,
-                buildSeconds: built.timeIntervalSince(started),
-                warmUpSeconds: warmed.timeIntervalSince(built),
-                fingerprintSeconds: Date().timeIntervalSince(warmed)
-            )
-        }
+        let (loaded, reused) = try await Self.models(for: config, preloaded: false)
         let setupSeconds = Date().timeIntervalSince(setupStarted)
         AnalysisBreadcrumbs.mark(
-            reused ? "2D models reused from the previous analysis" : "2D models loaded"
+            reused
+                ? "2D models reused (\(loaded.preloaded ? "preloaded when the app opened" : "kept from an earlier analysis"))"
+                : "2D models loaded"
         )
         let engine = loaded.engine
         let models = loaded.descriptors
+        // `seconds` is what this analysis waited; the rest describe the load that made the models.
         let modelSetup: [String: Any] = [
             "reused": reused,
+            "preloaded": loaded.preloaded,
             "seconds": setupSeconds,
-            "build_seconds": reused ? 0 : loaded.buildSeconds,
-            "warm_up_seconds": reused ? 0 : loaded.warmUpSeconds,
-            "fingerprint_seconds": reused ? 0 : loaded.fingerprintSeconds,
+            "build_seconds": loaded.buildSeconds,
+            "warm_up_seconds": loaded.warmUpSeconds,
+            "fingerprint_seconds": loaded.fingerprintSeconds,
         ]
         var frames: [Pose2DFrame] = []
         var reports: [Any] = []

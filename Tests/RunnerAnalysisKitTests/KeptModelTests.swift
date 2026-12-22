@@ -45,4 +45,37 @@ final class KeptModelTests: XCTestCase {
         XCTAssertEqual(again.value, 2)
         XCTAssertFalse(again.reused)
     }
+
+    func testACallDuringALoadWaitsForItInsteadOfLoadingAgain() async throws {
+        let kept = KeptModel<Int>()
+        let loads = LoadCounter()
+        async let preload = kept.value(for: "mixb") {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            return await loads.next()
+        }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        let analysis = try await kept.value(for: "mixb") { await loads.next() }
+        let first = try await preload
+        XCTAssertEqual(first.value, 1)
+        XCTAssertFalse(first.reused)
+        XCTAssertEqual(analysis.value, 1)
+        XCTAssertTrue(analysis.reused)
+        let count = await loads.count
+        XCTAssertEqual(count, 1)
+    }
+
+    func testAReleaseDuringALoadKeepsNothing() async throws {
+        let kept = KeptModel<Int>()
+        let loads = LoadCounter()
+        async let preload = kept.value(for: "mixb") {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            return await loads.next()
+        }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        await kept.release()
+        _ = try await preload
+        let after = try await kept.value(for: "mixb") { await loads.next() }
+        XCTAssertEqual(after.value, 2)
+        XCTAssertFalse(after.reused)
+    }
 }
