@@ -54,8 +54,11 @@ public struct Config: Sendable {
     public var detectorModel: DetectorModel = .yolo26l
     /// Detector inference input long-edge (YOLO26 native is 640). (規劃書 §04)
     public var detectorImageSize: Int = 640
-    /// Confidence threshold for a box to "qualify" — matches prescan `--conf`.
-    public var detectorConf: Double = 0.45
+    /// Confidence threshold for a box to "qualify", in prescan and tracking: Server's 0.25
+    /// (runner-analysis-pipeline core/tracking `PRESCAN_CONF` and pass1's `conf=0.25`).
+    /// 0.45 dropped the runner where a 640 input left them small: session 37d03be0 frame 86
+    /// scored 0.47 in PyTorch and missed on the device, and Server tracked it.
+    public var detectorConf: Double = 0.25
     /// NMS IoU — matches prescan `--iou`.
     public var detectorIoU: Double = 0.7
     /// Minimum box height in **source pixels** to qualify — matches prescan `--min-height`.
