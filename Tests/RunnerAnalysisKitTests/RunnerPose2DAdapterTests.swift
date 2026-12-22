@@ -4,6 +4,20 @@ import RunnerPoseKit
 @testable import RunnerAnalysisKit
 
 final class RunnerPose2DAdapterTests: XCTestCase {
+    func testModelKeyChangesWithWhatBuildsTheModelsNotWithTheProgressCallback() {
+        let base = Config()
+        var withCallback = base
+        withCallback.progressHandler = { _ in }
+        var otherDetector = base
+        otherDetector.detectorModel = .yolo26l1280
+        var otherThreshold = base
+        otherThreshold.detectorConf = 0.45
+
+        XCTAssertEqual(RunnerPose2DAdapter.modelKey(base), RunnerPose2DAdapter.modelKey(withCallback))
+        XCTAssertNotEqual(RunnerPose2DAdapter.modelKey(base), RunnerPose2DAdapter.modelKey(otherDetector))
+        XCTAssertNotEqual(RunnerPose2DAdapter.modelKey(base), RunnerPose2DAdapter.modelKey(otherThreshold))
+    }
+
     func testBuildsRunnerRegionFromCalibrationAnchorLines() throws {
         let calibration = AnalysisCalibration(
             startLine: [AnalysisPoint(x: 100, y: 200), AnalysisPoint(x: 80, y: 400)],

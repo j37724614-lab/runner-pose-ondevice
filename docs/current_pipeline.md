@@ -248,6 +248,7 @@ summary 同步填入 `detected_steps`、`average_cadence_spm` 與 `average_step_
 完整 Flutter Local bundle 另外包含：
 
 - `diagnostics/resource_trace.json`：從 request validation、2D 模型建立與 warmup、pose2d、pose3d、speed 到 export 的 250 ms 記憶體與 thermal 軌跡，並附 memory-warning 時間與階段。
+- `diagnostics/runner_pose_bench.json` 的 `model_setup`：這次分析準備 2D 模型花的時間。`reused` 為 true 表示沿用上一次分析留下的偵測與 2D 模型（`KeptModel`，App 收到 memory warning 時放掉，設定不同時重新載入），各項為 0；否則 `build_seconds` 是建立模型、`warm_up_seconds` 是暖機、`fingerprint_seconds` 是算模型檔 SHA-256，`seconds` 是整段。這段時間不在 pose2d 階段的 `duration_seconds` 裡，pose2d 從開始到 pose3d 開始的實際時間要看 `resource_trace.json` 各階段第一個樣本。
 - `diagnostics/runner_pose_frames.csv`：每個輸出 frame 的 detect／warp／HRNet／postprocess 時間、thermal 與 `footprint_mb`。
 
 MotionAGFormer 使用 on-demand lifecycle：進入 `pose3d` 才載入，該階段返回後釋放，不與 YOLO／HRNet 的 2D 推論生命週期重疊。

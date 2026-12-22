@@ -20,22 +20,60 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
         self.config = config
     }
 
+    /// The detector and the 2D model as one analysis left them, for the next one.
+    private struct LoadedModels: Sendable {
+        var engine: RunnerPoseEngine
+        var descriptors: [AnalysisModelDescriptor]
+        /// Seconds spent creating the models, warming them up and hashing their files.
+        var buildSeconds: Double
+        var warmUpSeconds: Double
+        var fingerprintSeconds: Double
+    }
+
+    private static let kept = KeptModel<LoadedModels>()
+
     public func process(request: AnalysisRequest) async throws -> Analysis2DResult {
         let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
         AnalysisBreadcrumbs.mark(
             "loading 2D models detector=\(config.detectorModel.rawValue) pose=\(config.poseModelID) "
                 + "computeUnits=\(ModelFingerprint.label(config.computeUnits))"
         )
-        let engine = try await RunnerPoseEngine(config: config)
-        await engine.warmUp()
-        AnalysisBreadcrumbs.mark("2D models loaded")
-        let models = try RunnerPoseEngine.modelResources(for: config).map { resource in
-            try ModelFingerprint.descriptor(
-                name: resource.name,
-                url: resource.url,
-                computeUnits: config.computeUnits
+        let modelConfig = config
+        let setupStarted = Date()
+        let (loaded, reused) = try await Self.kept.value(for: Self.modelKey(modelConfig)) {
+            let started = Date()
+            let engine = try await RunnerPoseEngine(config: modelConfig)
+            let built = Date()
+            await engine.warmUp()
+            let warmed = Date()
+            let descriptors = try RunnerPoseEngine.modelResources(for: modelConfig).map { resource in
+                try ModelFingerprint.descriptor(
+                    name: resource.name,
+                    url: resource.url,
+                    computeUnits: modelConfig.computeUnits
+                )
+            }
+            return LoadedModels(
+                engine: engine,
+                descriptors: descriptors,
+                buildSeconds: built.timeIntervalSince(started),
+                warmUpSeconds: warmed.timeIntervalSince(built),
+                fingerprintSeconds: Date().timeIntervalSince(warmed)
             )
         }
+        let setupSeconds = Date().timeIntervalSince(setupStarted)
+        AnalysisBreadcrumbs.mark(
+            reused ? "2D models reused from the previous analysis" : "2D models loaded"
+        )
+        let engine = loaded.engine
+        let models = loaded.descriptors
+        let modelSetup: [String: Any] = [
+            "reused": reused,
+            "seconds": setupSeconds,
+            "build_seconds": reused ? 0 : loaded.buildSeconds,
+            "warm_up_seconds": reused ? 0 : loaded.warmUpSeconds,
+            "fingerprint_seconds": reused ? 0 : loaded.fingerprintSeconds,
+        ]
         var frames: [Pose2DFrame] = []
         var reports: [Any] = []
         var perFrameLines = ["camera_index," + PerFrameRow.csvHeader]
@@ -100,7 +138,7 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
             overlayURL = nil
         }
         let diagnostics = try? JSONSerialization.data(
-            withJSONObject: ["camera_reports": reports],
+            withJSONObject: ["camera_reports": reports, "model_setup": modelSetup],
             options: [.prettyPrinted, .sortedKeys]
         )
         return Analysis2DResult(
@@ -114,6 +152,15 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
             legIdentityKalmanEnabled: spec.legIdentityKalmanEnabled,
             reversedCameraIndices: reversedCameraIndices
         )
+    }
+
+    /// Everything in `config` that goes into building the models: the configuration without
+    /// its progress callback. A different key loads the models anew.
+    static func modelKey(_ config: Config) -> String {
+        Mirror(reflecting: config).children
+            .filter { $0.label != "progressHandler" }
+            .map { "\($0.label ?? "?")=\(String(reflecting: $0.value))" }
+            .joined(separator: ";")
     }
 
     static func contractFrame(_ pose: RunnerPose, cameraIndex: Int) -> Pose2DFrame {
