@@ -1,0 +1,127 @@
+{
+  "name": "37d03be0",
+  "video": {
+    "file_name": "cam1.mp4",
+    "sha256": "a2ec352d0058712d5f15c3f990e2a4988c18d995d15f008fc52b88133e43ace5",
+    "camera_index": 0,
+    "rotation_degrees": 0
+  },
+  "analysis_kind": "running",
+  "anchors": {
+    "points": [
+      [
+        0.11897810218978108,
+        0.5774533657745337
+      ],
+      [
+        0.8182481751824817,
+        0.5969180859691808
+      ],
+      [
+        0.916058394160584,
+        0.6254663422546635
+      ],
+      [
+        0.0029197080291970823,
+        0.6124898621248986
+      ],
+      [
+        0.49023384292051875,
+        0.5877875547997455
+      ],
+      [
+        0.49328015760246924,
+        0.6194583026552942
+      ]
+    ],
+    "left_to_mid_distance_m": 10.0,
+    "mid_to_right_distance_m": 10.0,
+    "runway_width_m": 2.64
+  },
+  "kinematics_policy": {
+    "speed_mode": "auto",
+    "butterworth_cutoff_hz": 3.5,
+    "flat_interpolation_epsilon_m": 0.001,
+    "lane_width_m": 2.64
+  },
+  "include_overlays": false,
+  "server": {
+    "session_dir": "/home/jeter/running-analysis-backend/data/run_sessions/730ef2c5-44af-45a1-a8b5-e3451aed50d1/37d03be0-9d07-4ebb-8620-b3430e75a21f",
+    "total_time_s": 3.2916666666666665,
+    "average_speed_mps": 6.092126582278481,
+    "average_step_length_m": 2.093378702799479,
+    "average_cadence_spm": 184.6153846153846,
+    "steps": [
+      {
+        "source_frame": 27,
+        "foot": "left",
+        "contact_joint": "left_ankle",
+        "world_x_m": -4.950793266296387,
+        "step_length_m": null
+      },
+      {
+        "source_frame": 34,
+        "foot": "right",
+        "contact_joint": "right_heel",
+        "world_x_m": 3.2143211364746094,
+        "step_length_m": 3.2143211364746094
+      },
+      {
+        "source_frame": 42,
+        "foot": "left",
+        "contact_joint": "left_heel",
+        "world_x_m": 4.891566276550293,
+        "step_length_m": 1.6772451400756836
+      },
+      {
+        "source_frame": 49,
+        "foot": "right",
+        "contact_joint": "right_heel",
+        "world_x_m": 6.91909646987915,
+        "step_length_m": 2.0275301933288574
+      },
+      {
+        "source_frame": 58,
+        "foot": "left",
+        "contact_joint": "left_big_toe",
+        "world_x_m": 9.07943058013916,
+        "step_length_m": 2.1603341102600098
+      },
+      {
+        "source_frame": 64,
+        "foot": "right",
+        "contact_joint": "right_heel",
+        "world_x_m": 10.758072853088379,
+        "step_length_m": 1.6786422729492188
+      },
+      {
+        "source_frame": 71,
+        "foot": "left",
+        "contact_joint": "left_ankle",
+        "world_x_m": 12.443635940551758,
+        "step_length_m": 1.685563087463379
+      },
+      {
+        "source_frame": 79,
+        "foot": "right",
+        "contact_joint": "right_heel",
+        "world_x_m": 14.874651908874512,
+        "step_length_m": 2.431015968322754
+      },
+      {
+        "source_frame": 87,
+        "foot": "left",
+        "contact_joint": "left_heel",
+        "world_x_m": 17.072101593017578,
+        "step_length_m": 2.1974496841430664
+      },
+      {
+        "source_frame": 94,
+        "foot": "right",
+        "contact_joint": "right_heel",
+        "world_x_m": 18.840408325195312,
+        "step_length_m": 1.7683067321777344
+      }
+    ]
+  }
+}

@@ -86,6 +86,12 @@ let package = Package(
             dependencies: ["RunnerPoseKit"],
             resources: runnerAnalysisResources
         ),
+        // The whole Local engine on one fixed video with fixed anchors, on the Mac, compared with
+        // Server: scripts/fixed_run/mac_fixed_run.sh.
+        .executableTarget(
+            name: "LocalFixedRun",
+            dependencies: ["RunnerAnalysisKit"]
+        ),
         .testTarget(
             name: "RunnerPoseKitTests",
             dependencies: ["RunnerPoseKit"],

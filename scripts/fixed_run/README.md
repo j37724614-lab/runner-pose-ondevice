@@ -1,0 +1,38 @@
+# Fixed run
+
+The whole Local engine on one fixed video with fixed anchors, on the Mac, compared with the
+same Server run. Every run starts from identical inputs, so a change in the numbers comes from
+the code, not from a new recording or hand-clicked anchors.
+
+The case `cases/37d03be0.json` is session 37d03be0: cam1.mp4 (sha256 `a2ec352d…`, 1280x720,
+24 fps, the runner runs right to left), six anchors over 20 m x 2.64 m, and Server's steps and
+summary for that session. `make_case.py` writes a case from any running session (it reads the
+backend database and the session folder, and writes nothing there).
+
+## Once, on the Mac
+
+The video is not in the repo. Copy it from the server:
+
+```sh
+mkdir -p ~/fixed_run
+scp -P 9227 jeter@140.116.177.158:/home/jeter/running-analysis-backend/data/run_sessions/730ef2c5-44af-45a1-a8b5-e3451aed50d1/37d03be0-9d07-4ebb-8620-b3430e75a21f/cam1.mp4 ~/fixed_run/cam1.mp4
+```
+
+The models must be where the app build finds them: `rtmpose_l_halpe26_mixb.mlpackage` and the
+YOLO26 packages in `Sources/RunnerPoseKit/Resources/`, `MotionAGFormerSmall81.mlpackage` in
+`Sources/RunnerAnalysisKit/Resources/`. Without the 3D package the run says `3D OFF` and skips 3D.
+
+## Every time
+
+```sh
+scripts/fixed_run/mac_fixed_run.sh               # run, then Compare on the server
+scripts/fixed_run/mac_fixed_run.sh --no-compare  # run only
+```
+
+It prints the stage times, Local's summary and steps next to Server's, and (with Compare) the
+metrics the Compare screen shows. Everything stays in `~/fixed_run/runs/<time>/`: the result
+bundle, `run.log` and `compare.log`; the server keeps its copy in `~/fixed_runs/<time>/` with
+`comparison.json`.
+
+Mac and iPad differ in Core ML hardware, so the Mac's 2D is close to the iPad's but not equal.
+Compare a Mac run with earlier Mac runs.
