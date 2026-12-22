@@ -22,9 +22,16 @@ public struct AnalysisGaitResult: Sendable, Equatable {
     }
 }
 
-/// On-device port of the Server's runner gait path: temporal leg identity,
-/// six-Hz foot trajectories, lower-ankle touchdown peaks, foot contact point
-/// selection, calibration projection, step length, stride length and cadence.
+/// Local's gait stage: Server's step analysis (ServerStepAnalysis) on the inputs Server gives it,
+/// with Local's toe-off and contact time added to each step.
+///
+/// Server's inputs, as runner-analysis-pipeline builds them for a run:
+/// - ankle rows from the cleaned H36M17 stream in Server's runner crop, put back in image pixels
+///   (ServerPose2DStream, the stream MotionAGFormer lifts);
+/// - heel and big toe as the 2D model gave them, after the leg identity fix;
+/// - each camera as the backend configures it: a calibration with homography points carries no
+///   distance, so Server measures with the homography and not the start/end lines
+///   (running-analysis-backend utils/pipeline_config.py `camera_config_from_homography_anchors`).
 public struct ServerAlignedGaitProcessor: AnalysisGaitProcessing {
     public init() {}
 
@@ -35,63 +42,124 @@ public struct ServerAlignedGaitProcessor: AnalysisGaitProcessing {
     ) throws -> AnalysisGaitResult {
         let startedAt = Date()
         var identity: [AnalysisLegIdentityFrame] = []
-        var contacts: [AnalysisContactEvent] = []
-        var steps: [AnalysisStepSample] = []
-        var cadenceIntervals: [Double] = []
-        var warnings: [String] = []
+        var input = Self.StepInput()
+        var cameraFrames: [Int: CameraFrames] = [:]
 
-        for camera in request.cameras.sorted(by: { $0.cameraIndex < $1.cameraIndex }) {
-            let input = pose2D.frames
+        let cameras = request.cameras.sorted { $0.cameraIndex < $1.cameraIndex }
+        for (position, camera) in cameras.enumerated() {
+            input.cameras.append(Self.serverCamera(camera.calibration))
+            input.fps.append(camera.video.fps)
+            let frames = pose2D.frames
                 .filter {
                     $0.cameraIndex == camera.cameraIndex && $0.valid
-                        && $0.joints.count >= AnalysisCoordinateSystem.wholeBody23JointOrder.count
+                        && $0.joints.count == AnalysisCoordinateSystem.wholeBody23JointOrder.count
                 }
                 .sorted { $0.sourceFrame < $1.sourceFrame }
-            guard input.count >= 5 else { continue }
-            let corrected = Self.correctLegIdentity(input, swapEnabled: pose2D.legIdentityDPEnabled)
+            guard frames.count >= 5 else { continue }
+            let corrected = Self.correctLegIdentity(frames, swapEnabled: pose2D.legIdentityDPEnabled)
             identity.append(contentsOf: corrected.identity)
-            let fps = camera.video.fps > 0 ? camera.video.fps : 60
-            let geometry = try CameraGeometry(
-                calibration: camera.calibration,
-                laneWidthM: request.kinematicsPolicy.laneWidthM
-            )
-            var cameraResult = Self.analyzeCamera(
+            guard let stream = ServerPose2DStream.camera(
+                corrected.frames, imageWidth: camera.video.width, imageHeight: camera.video.height
+            ) else { continue }
+            cameraFrames[position] = CameraFrames(
                 frames: corrected.frames,
-                fps: fps,
-                geometry: geometry,
-                kinematics: kinematics
+                firstSeqFrame: input.rows.count,
+                fps: camera.video.fps > 0 ? camera.video.fps : ServerStepAnalysis.defaultFPS
             )
-            let contactOffset = contacts.count
-            for index in cameraResult.contacts.indices {
-                cameraResult.contacts[index].eventIndex += contactOffset
-            }
-            let stepOffset = steps.count
-            for index in cameraResult.steps.indices {
-                cameraResult.steps[index].stepIndex += stepOffset
-            }
-            contacts.append(contentsOf: cameraResult.contacts)
-            steps.append(contentsOf: cameraResult.steps)
-            cadenceIntervals.append(contentsOf: cameraResult.cadenceIntervals)
+            input.append(stream, cam: position, fps: camera.video.fps)
         }
 
-        if contacts.isEmpty {
+        let result = ServerStepAnalysis.analyze(
+            rows: input.rows, footContacts: input.footContacts, cameras: input.cameras,
+            distanceM: nil, fps: input.fps
+        )
+        var contacts: [AnalysisContactEvent] = []
+        var steps: [AnalysisStepSample] = []
+        for (index, event) in result.events.enumerated() {
+            guard let camera = cameraFrames[event.cam] else { continue }
+            let frameIndex = event.seqFrame - camera.firstSeqFrame
+            let frame = camera.frames[frameIndex]
+            let cameraIndex = cameras[event.cam].cameraIndex
+            let foot: AnalysisFoot = event.foot == .left ? .left : .right
+            let joint = Self.contactJoint(event.contactJoint)
+            let confidence = event.contactConf.isNaN ? 0 : Self.clamp01(event.contactConf)
+            let world = event.worldX.flatMap { x in event.worldY.map { AnalysisPoint(x: x, y: $0) } }
+            contacts.append(AnalysisContactEvent(
+                eventIndex: 0,
+                eventType: joint == .heel ? .heelStrike : joint == .bigToe ? .toeStrike : .touchdown,
+                foot: foot,
+                cameraIndex: cameraIndex,
+                sourceFrame: frame.sourceFrame,
+                timestampSeconds: frame.timestampSeconds,
+                contactJoint: joint,
+                imagePoint: AnalysisPoint(x: event.contactX, y: event.contactY),
+                worldPointM: world,
+                confidence: confidence,
+                reason: event.contactSelectionReason
+            ))
+
+            let next = result.events.dropFirst(index + 1).first { $0.cam == event.cam }
+            let stop = next.map { $0.seqFrame - camera.firstSeqFrame }
+                ?? min(camera.frames.count - 1, frameIndex + Int(camera.fps * 0.30))
+            var contactTime: Double?
+            if let toeOff = camera.toeOff(after: frameIndex, foot: foot, stop: stop) {
+                let toeFrame = camera.frames[toeOff.frameIndex]
+                contactTime = max(0, toeFrame.timestampSeconds - frame.timestampSeconds)
+                contacts.append(AnalysisContactEvent(
+                    eventIndex: 0,
+                    eventType: .toeOff,
+                    foot: foot,
+                    cameraIndex: cameraIndex,
+                    sourceFrame: toeFrame.sourceFrame,
+                    timestampSeconds: toeFrame.timestampSeconds,
+                    contactJoint: toeOff.joint,
+                    imagePoint: toeOff.point,
+                    confidence: Self.clamp01(toeOff.confidence),
+                    reason: "same_foot_vertical_departure"
+                ))
+            }
+
+            let previous = steps.last
+            steps.append(AnalysisStepSample(
+                stepIndex: steps.count + 1,
+                eventType: .step,
+                foot: foot,
+                cameraIndex: cameraIndex,
+                sourceFrame: frame.sourceFrame,
+                timestampSeconds: frame.timestampSeconds,
+                worldXM: event.worldX,
+                worldYM: event.worldY,
+                stepLengthM: event.stepLengthM,
+                // Server reports steps only; a stride is this step and the one before it.
+                strideLengthM: event.stepLengthM.flatMap { step in previous?.stepLengthM.map { step + $0 } },
+                contactTimeSeconds: contactTime,
+                speedMPS: Self.nearestSpeed(cameraIndex: cameraIndex, sourceFrame: frame.sourceFrame, kinematics: kinematics),
+                confidence: confidence
+            ))
+        }
+        contacts.sort {
+            if $0.sourceFrame == $1.sourceFrame { return $0.eventType.rawValue < $1.eventType.rawValue }
+            return $0.sourceFrame < $1.sourceFrame
+        }
+        for index in contacts.indices { contacts[index].eventIndex = index }
+
+        var warnings: [String] = []
+        if steps.isEmpty {
             warnings.append("No reliable Local touchdown peaks were detected.")
+        }
+        if !result.rejected.isEmpty {
+            warnings.append("\(result.rejected.count) touchdown(s) had no valid contact point and were left out, as on Server.")
         }
         if !steps.isEmpty && steps.allSatisfy({ $0.stepLengthM == nil }) {
             warnings.append("Step timing was detected, but step length needs valid camera calibration.")
         }
-        let stepLengths = steps.compactMap(\.stepLengthM)
-        let strideLengths = steps.compactMap(\.strideLengthM)
-        let cadence = cadenceIntervals.isEmpty
-            ? nil
-            : 60 / (cadenceIntervals.reduce(0, +) / Double(cadenceIntervals.count))
         return AnalysisGaitResult(
             legIdentityFrames: identity,
             contactEvents: contacts,
             steps: AnalysisStepsArtifactDocument(
-                averageStepLengthM: Self.mean(stepLengths),
-                averageStrideLengthM: Self.mean(strideLengths),
-                averageCadenceSPM: cadence,
+                averageStepLengthM: result.averageStepLengthM,
+                averageStrideLengthM: Self.mean(steps.compactMap(\.strideLengthM)),
+                averageCadenceSPM: result.averageCadenceSPM,
                 steps: steps
             ),
             durationSeconds: Date().timeIntervalSince(startedAt),
@@ -100,7 +168,115 @@ public struct ServerAlignedGaitProcessor: AnalysisGaitProcessing {
     }
 }
 
-private extension ServerAlignedGaitProcessor {
+extension ServerAlignedGaitProcessor {
+    /// The tracked stream as Server's step analysis reads it.
+    struct StepInput {
+        var rows: [ServerStepAnalysis.AnkleRow] = []
+        var footContacts: [Int: ServerStepAnalysis.FootContacts] = [:]
+        var cameras: [ServerStepAnalysis.Camera] = []
+        var fps: [Double] = []
+        private var seqTime = 0.0
+
+        /// records.py `load_ankle_positions` and `load_foot_contact_positions` for one camera.
+        mutating func append(_ stream: ServerPose2DStream.CameraStream, cam: Int, fps: Double) {
+            for index in stream.source.indices {
+                let frame = stream.source[index]
+                let seq = rows.count
+                func ankle(_ joint: Int) -> ServerStepAnalysis.Point {
+                    let point = stream.imagePoint(frame: index, joint: joint)
+                    return .init(x: point.x, y: point.y, conf: point.score)
+                }
+                rows.append(ServerStepAnalysis.AnkleRow(
+                    seqFrame: seq,
+                    origFrame: frame.sourceFrame,
+                    timeS: fps > 0 ? Double(frame.sourceFrame) / fps : Double(seq) / 60,
+                    seqTimeS: seqTime,
+                    cam: cam,
+                    left: ankle(ServerPose2DStream.leftAnkle),
+                    right: ankle(ServerPose2DStream.rightAnkle)
+                ))
+                seqTime += 1 / ServerStepAnalysis.fpsFor(self.fps, cam)
+                func point(_ joint: Int) -> ServerStepAnalysis.Point {
+                    let value = frame.joints[joint]
+                    return .init(x: value.x, y: value.y, conf: value.score)
+                }
+                footContacts[seq] = [
+                    .left: [.heel: point(JointIndex.leftHeel), .bigToe: point(JointIndex.leftBigToe)],
+                    .right: [.heel: point(JointIndex.rightHeel), .bigToe: point(JointIndex.rightBigToe)],
+                ]
+            }
+        }
+    }
+
+    /// Server's camera config for a Local calibration (see the type's notes).
+    static func serverCamera(_ calibration: AnalysisCalibration?) -> ServerStepAnalysis.Camera {
+        guard let calibration else { return ServerStepAnalysis.Camera() }
+        let image = calibration.homographyImagePoints ?? []
+        let world = calibration.homographyWorldPointsM ?? []
+        let homography = !image.isEmpty && image.count == world.count
+        return ServerStepAnalysis.Camera(
+            homographySource: homography ? image : nil,
+            homographyWorld: homography ? world : nil,
+            startLine: calibration.startLine,
+            endLine: calibration.endLine,
+            distanceM: homography ? nil : calibration.distanceM
+        )
+    }
+
+    static func contactJoint(_ name: String) -> AnalysisContactJoint {
+        if name.hasSuffix("_heel") { return .heel }
+        if name.hasSuffix("_big_toe") { return .bigToe }
+        if name.hasSuffix("_ankle") { return .ankle }
+        return .unknown
+    }
+
+    /// One camera's frames with Local's own six-Hz foot trajectories, for toe-off.
+    struct CameraFrames {
+        var frames: [Pose2DFrame]
+        var firstSeqFrame: Int
+        var fps: Double
+        private var trajectories: [Int: Trajectory]
+        private var departure: Double
+
+        init(frames: [Pose2DFrame], firstSeqFrame: Int, fps: Double) {
+            self.frames = frames
+            self.firstSeqFrame = firstSeqFrame
+            self.fps = fps
+            var trajectories: [Int: Trajectory] = [:]
+            for joint in [JointIndex.leftAnkle, JointIndex.rightAnkle, JointIndex.leftBigToe, JointIndex.rightBigToe] {
+                trajectories[joint] = ServerAlignedGaitProcessor.trajectory(frames, joint: joint, fps: fps)
+            }
+            self.trajectories = trajectories
+            let lower = zip(trajectories[JointIndex.leftAnkle]!.rawY, trajectories[JointIndex.rightAnkle]!.rawY).map { max($0, $1) }
+            let smooth = ButterworthLowPass.touchdownSignal(lower, fps: fps)
+            let iqr = ServerStepAnalysis.percentile(smooth, 75) - ServerStepAnalysis.percentile(smooth, 25)
+            departure = max(2, max(iqr * 0.20, 1.5) * 0.5)
+        }
+
+        /// The first frame after a touchdown where that foot's ankle has clearly left the ground,
+        /// with its big toe (or ankle) point.
+        func toeOff(after touchdown: Int, foot: AnalysisFoot, stop: Int)
+            -> (frameIndex: Int, joint: AnalysisContactJoint, point: AnalysisPoint, confidence: Double)? {
+            let ankleIndex = foot == .left ? JointIndex.leftAnkle : JointIndex.rightAnkle
+            let toeIndex = foot == .left ? JointIndex.leftBigToe : JointIndex.rightBigToe
+            guard let values = trajectories[ankleIndex]?.smoothY, touchdown < values.count else { return nil }
+            let start = min(values.count - 1, touchdown + max(2, Int(fps * 0.04)))
+            let upper = min(values.count - 1, stop)
+            guard start < upper else { return nil }
+            let groundY = values[touchdown]
+            guard let index = (start..<upper).first(where: {
+                values[$0] <= groundY - departure && values[min($0 + 1, values.count - 1)] <= groundY - departure
+            }) else { return nil }
+            let toe = frames[index].joints[toeIndex]
+            let useToe = toe.score >= 0.50
+            let joint = useToe ? toeIndex : ankleIndex
+            let point = ServerAlignedGaitProcessor.smoothedPoint(
+                joint: joint, frameIndex: index, fallback: frames[index].joints[joint], trajectories: trajectories
+            )
+            return (index, useToe ? .bigToe : .ankle, point, frames[index].joints[joint].score)
+        }
+    }
+
     enum JointIndex {
         static let leftHip = 11, rightHip = 12
         static let leftKnee = 13, rightKnee = 14
@@ -125,26 +301,6 @@ private extension ServerAlignedGaitProcessor {
         var smoothX: [Double]
         var smoothY: [Double]
         var score: [Double]
-    }
-
-    struct Candidate {
-        var frameIndex: Int
-        var foot: AnalysisFoot
-        var prominence: Double
-        var source: String
-    }
-
-    struct CameraGaitResult {
-        var contacts: [AnalysisContactEvent]
-        var steps: [AnalysisStepSample]
-        var cadenceIntervals: [Double]
-    }
-
-    struct SelectedContact {
-        var point: AnalysisPoint
-        var joint: AnalysisContactJoint
-        var eventType: AnalysisContactEventType
-        var confidence: Double
     }
 
     static func correctLegIdentity(_ frames: [Pose2DFrame], swapEnabled: Bool) -> CorrectedFrames {
@@ -213,175 +369,6 @@ private extension ServerAlignedGaitProcessor {
         return count >= 4 ? cost / Double(count) : .infinity
     }
 
-    static func analyzeCamera(
-        frames: [Pose2DFrame],
-        fps: Double,
-        geometry: CameraGeometry,
-        kinematics: AnalysisKinematicsResult?
-    ) -> CameraGaitResult {
-        let footJointIndexes = [
-            JointIndex.leftAnkle, JointIndex.rightAnkle,
-            JointIndex.leftBigToe, JointIndex.leftSmallToe, JointIndex.leftHeel,
-            JointIndex.rightBigToe, JointIndex.rightSmallToe, JointIndex.rightHeel,
-        ]
-        let trajectories = Dictionary(uniqueKeysWithValues: footJointIndexes.map {
-            ($0, trajectory(frames, joint: $0, fps: fps))
-        })
-        let leftAnkle = trajectories[JointIndex.leftAnkle]!
-        let rightAnkle = trajectories[JointIndex.rightAnkle]!
-        let rawLowerY = zip(leftAnkle.rawY, rightAnkle.rawY).map { max($0.0, $0.1) }
-        // Like Server, take the lower ankle first and low-pass that: it does not care which ankle
-        // is called left. Low-passing each ankle first spreads a one-frame left/right label swap
-        // over its neighbours and can split one touchdown into two.
-        let smoothLowerY = lowpassZeroPhase(rawLowerY, fps: fps, cutoff: 6)
-        let peakDistance = max(3, Int(fps / 8))
-        let minStepFrames = max(4, Int(fps / 4.5))
-        let minimumGap = max(3, minStepFrames / 2)
-        let prominence = max(interquartileRange(smoothLowerY) * 0.20, 1.5)
-        var candidates = peakCandidates(
-            signal: smoothLowerY,
-            threshold: prominence,
-            minimumGap: minimumGap,
-            peakWindow: peakDistance,
-            source: "smooth"
-        )
-        candidates = rescueRawPeaks(
-            candidates,
-            rawSignal: rawLowerY,
-            threshold: max(interquartileRange(rawLowerY) * 0.20, 1.5),
-            peakDistance: peakDistance,
-            minStepFrames: minStepFrames,
-            minimumGap: minimumGap
-        )
-        candidates = deduplicate(
-            candidates,
-            left: leftAnkle,
-            right: rightAnkle,
-            geometry: geometry,
-            fps: fps,
-            minimumGap: minimumGap
-        )
-        labelAlternatingFeet(&candidates, left: leftAnkle, right: rightAnkle, radius: max(1, peakDistance / 3))
-
-        var contacts: [AnalysisContactEvent] = []
-        var touchdownContacts: [Int: SelectedContact] = [:]
-        var toeOffTime: [Int: Double] = [:]
-        for (index, candidate) in candidates.enumerated() {
-            let frame = frames[candidate.frameIndex]
-            let selected = selectContact(
-                frame: frame,
-                frameIndex: candidate.frameIndex,
-                foot: candidate.foot,
-                trajectories: trajectories
-            )
-            touchdownContacts[index] = selected
-            contacts.append(AnalysisContactEvent(
-                eventIndex: contacts.count,
-                eventType: selected.eventType,
-                foot: candidate.foot,
-                cameraIndex: frame.cameraIndex,
-                sourceFrame: frame.sourceFrame,
-                timestampSeconds: frame.timestampSeconds,
-                contactJoint: selected.joint,
-                imagePoint: selected.point,
-                worldPointM: geometry.gaitWorldPoint(selected.point),
-                confidence: clamp01(min(
-                    selected.confidence,
-                    frames[candidate.frameIndex].bboxExtrapolated ? 0.7 : 1
-                )),
-                reason: "lower_ankle_peak_6hz_\(candidate.source)"
-            ))
-
-            let stop = index + 1 < candidates.count
-                ? candidates[index + 1].frameIndex
-                : min(frames.count - 1, candidate.frameIndex + Int(fps * 0.30))
-            if let toeOff = findToeOff(
-                touchdown: candidate,
-                stop: stop,
-                left: leftAnkle,
-                right: rightAnkle,
-                fps: fps,
-                prominence: prominence
-            ) {
-                let toeFrame = frames[toeOff]
-                let toeContact = selectToeOffContact(
-                    frame: toeFrame,
-                    frameIndex: toeOff,
-                    foot: candidate.foot,
-                    trajectories: trajectories
-                )
-                toeOffTime[index] = toeFrame.timestampSeconds
-                contacts.append(AnalysisContactEvent(
-                    eventIndex: contacts.count,
-                    eventType: .toeOff,
-                    foot: candidate.foot,
-                    cameraIndex: toeFrame.cameraIndex,
-                    sourceFrame: toeFrame.sourceFrame,
-                    timestampSeconds: toeFrame.timestampSeconds,
-                    contactJoint: toeContact.joint,
-                    imagePoint: toeContact.point,
-                    worldPointM: geometry.gaitWorldPoint(toeContact.point),
-                    confidence: clamp01(toeContact.confidence),
-                    reason: "same_foot_vertical_departure"
-                ))
-            }
-        }
-
-        contacts.sort {
-            if $0.sourceFrame == $1.sourceFrame { return $0.eventType.rawValue < $1.eventType.rawValue }
-            return $0.sourceFrame < $1.sourceFrame
-        }
-        for index in contacts.indices { contacts[index].eventIndex = index }
-
-        var steps: [AnalysisStepSample] = []
-        var cadenceIntervals: [Double] = []
-        var previousWorld: AnalysisPoint?
-        var previousTime: Double?
-        var previousByFoot: [AnalysisFoot: AnalysisPoint] = [:]
-        for (index, candidate) in candidates.enumerated() {
-            guard let contact = touchdownContacts[index] else { continue }
-            let frame = frames[candidate.frameIndex]
-            let world = geometry.gaitWorldPoint(contact.point)
-            let stepLength = Self.distanceAlongTrack(world, previousWorld)
-            let strideLength = Self.distanceAlongTrack(world, previousByFoot[candidate.foot])
-            if let previousTime {
-                let interval = frame.timestampSeconds - previousTime
-                if interval > 0 { cadenceIntervals.append(interval) }
-            }
-            let speed = nearestSpeed(
-                cameraIndex: frame.cameraIndex,
-                sourceFrame: frame.sourceFrame,
-                kinematics: kinematics
-            )
-            steps.append(AnalysisStepSample(
-                stepIndex: index + 1,
-                eventType: .step,
-                foot: candidate.foot,
-                cameraIndex: frame.cameraIndex,
-                sourceFrame: frame.sourceFrame,
-                timestampSeconds: frame.timestampSeconds,
-                worldXM: world?.x,
-                worldYM: world?.y,
-                stepLengthM: stepLength,
-                strideLengthM: strideLength,
-                contactTimeSeconds: toeOffTime[index].map { max(0, $0 - frame.timestampSeconds) },
-                speedMPS: speed,
-                confidence: clamp01(min(
-                    contact.confidence,
-                    candidate.prominence / max(prominence, 0.001)
-                ))
-            ))
-            previousWorld = world
-            if let world { previousByFoot[candidate.foot] = world }
-            previousTime = frame.timestampSeconds
-        }
-        return CameraGaitResult(
-            contacts: contacts,
-            steps: steps,
-            cadenceIntervals: cadenceIntervals
-        )
-    }
-
     static func trajectory(_ frames: [Pose2DFrame], joint: Int, fps: Double) -> Trajectory {
         var xs: [Double?] = []
         var ys: [Double?] = []
@@ -410,246 +397,6 @@ private extension ServerAlignedGaitProcessor {
         )
     }
 
-    static func peakCandidates(
-        signal: [Double],
-        threshold: Double,
-        minimumGap: Int,
-        peakWindow: Int,
-        source: String
-    ) -> [Candidate] {
-        guard signal.count >= 3 else { return [] }
-        var peaks: [Candidate] = []
-        for index in 1..<(signal.count - 1)
-        where signal[index] >= signal[index - 1] && signal[index] > signal[index + 1] {
-            let value = peakProminence(signal, at: index, window: max(2, peakWindow * 2))
-            guard value >= threshold else { continue }
-            let candidate = Candidate(
-                frameIndex: index,
-                foot: .unknown,
-                prominence: value,
-                source: source
-            )
-            if let previous = peaks.last, index - previous.frameIndex < minimumGap {
-                if value > previous.prominence { peaks[peaks.count - 1] = candidate }
-            } else {
-                peaks.append(candidate)
-            }
-        }
-        return peaks
-    }
-
-    static func rescueRawPeaks(
-        _ smooth: [Candidate],
-        rawSignal: [Double],
-        threshold: Double,
-        peakDistance: Int,
-        minStepFrames: Int,
-        minimumGap: Int
-    ) -> [Candidate] {
-        guard smooth.count >= 2 else { return smooth }
-        let raw = peakCandidates(
-            signal: rawSignal,
-            threshold: threshold,
-            minimumGap: peakDistance,
-            peakWindow: peakDistance,
-            source: "raw_rescue"
-        )
-        let rescueGap = max(minStepFrames + peakDistance, Int((Double(minStepFrames) * 1.8).rounded()))
-        var output: [Candidate] = []
-        for pairIndex in 1..<smooth.count {
-            let previous = smooth[pairIndex - 1]
-            let following = smooth[pairIndex]
-            output.append(previous)
-            guard following.frameIndex - previous.frameIndex >= rescueGap else { continue }
-            let candidates = raw.filter {
-                $0.frameIndex - previous.frameIndex >= minimumGap
-                    && following.frameIndex - $0.frameIndex >= minimumGap
-            }
-            if let best = candidates.max(by: { $0.prominence < $1.prominence }) {
-                output.append(best)
-            }
-        }
-        if let last = smooth.last { output.append(last) }
-        return output.sorted { $0.frameIndex < $1.frameIndex }
-    }
-
-    static func deduplicate(
-        _ candidates: [Candidate],
-        left: Trajectory,
-        right: Trajectory,
-        geometry: CameraGeometry,
-        fps: Double,
-        minimumGap: Int
-    ) -> [Candidate] {
-        var result: [Candidate] = []
-        for candidate in candidates {
-            guard let previous = result.last else {
-                result.append(candidate); continue
-            }
-            let currentPoint = lowerAnklePoint(candidate.frameIndex, left: left, right: right)
-            let previousPoint = lowerAnklePoint(previous.frameIndex, left: left, right: right)
-            let currentWorld = geometry.gaitWorldPoint(currentPoint)
-            let previousWorld = geometry.gaitWorldPoint(previousPoint)
-            let movement = distanceAlongTrack(currentWorld, previousWorld)
-                ?? hypot(currentPoint.x - previousPoint.x, currentPoint.y - previousPoint.y)
-            let threshold = currentWorld != nil && previousWorld != nil ? 0.60 : 20.0
-            let gap = candidate.frameIndex - previous.frameIndex
-            let duplicate = movement < threshold || (gap < max(minimumGap, Int(fps / 5)) && movement < threshold)
-            if duplicate {
-                if candidate.prominence > previous.prominence { result[result.count - 1] = candidate }
-            } else {
-                result.append(candidate)
-            }
-        }
-        return result
-    }
-
-    static func labelAlternatingFeet(
-        _ candidates: inout [Candidate],
-        left: Trajectory,
-        right: Trajectory,
-        radius: Int
-    ) {
-        guard !candidates.isEmpty else { return }
-        let anchor = candidates[0].frameIndex
-        let lower = max(0, anchor - radius)
-        let upper = min(left.smoothY.count - 1, anchor + radius)
-        var leftVotes = 0, rightVotes = 0
-        for index in lower...upper {
-            if left.smoothY[index] > right.smoothY[index] { leftVotes += 1 } else { rightVotes += 1 }
-        }
-        candidates[0].foot = leftVotes > rightVotes ? .left : .right
-        if candidates.count > 1 {
-            for index in 1..<candidates.count {
-                candidates[index].foot = candidates[index - 1].foot == .left ? .right : .left
-            }
-        }
-    }
-
-    static func selectContact(
-        frame: Pose2DFrame,
-        frameIndex: Int,
-        foot: AnalysisFoot,
-        trajectories: [Int: Trajectory]
-    ) -> SelectedContact {
-        let indices: [(Int, AnalysisContactJoint, AnalysisContactEventType)]
-        let ankleIndex: Int
-        switch foot {
-        case .left:
-            ankleIndex = JointIndex.leftAnkle
-            indices = [
-                (JointIndex.leftHeel, .heel, .heelStrike),
-                (JointIndex.leftBigToe, .bigToe, .toeStrike),
-                (JointIndex.leftSmallToe, .smallToe, .toeStrike),
-            ]
-        default:
-            ankleIndex = JointIndex.rightAnkle
-            indices = [
-                (JointIndex.rightHeel, .heel, .heelStrike),
-                (JointIndex.rightBigToe, .bigToe, .toeStrike),
-                (JointIndex.rightSmallToe, .smallToe, .toeStrike),
-            ]
-        }
-        let ankle = frame.joints[ankleIndex]
-        let anklePoint = smoothedPoint(
-            joint: ankleIndex,
-            frameIndex: frameIndex,
-            fallback: ankle,
-            trajectories: trajectories
-        )
-        let height = frame.bbox.map { $0.y2 - $0.y1 } ?? 100
-        let attachmentLimit = max(12, height * 0.18)
-        let verticalTolerance = max(5, height * 0.03)
-        for item in indices {
-            let joint = frame.joints[item.0]
-            let point = smoothedPoint(
-                joint: item.0,
-                frameIndex: frameIndex,
-                fallback: joint,
-                trajectories: trajectories
-            )
-            guard joint.score >= 0.50,
-                  hypot(point.x - anklePoint.x, point.y - anklePoint.y) <= attachmentLimit,
-                  point.y >= anklePoint.y - verticalTolerance else { continue }
-            return SelectedContact(
-                point: point,
-                joint: item.1,
-                eventType: item.2,
-                confidence: joint.score
-            )
-        }
-        return SelectedContact(
-            point: anklePoint,
-            joint: .ankle,
-            eventType: .touchdown,
-            confidence: ankle.score
-        )
-    }
-
-    static func selectToeOffContact(
-        frame: Pose2DFrame,
-        frameIndex: Int,
-        foot: AnalysisFoot,
-        trajectories: [Int: Trajectory]
-    ) -> SelectedContact {
-        let toeIndex = foot == .left ? JointIndex.leftBigToe : JointIndex.rightBigToe
-        let ankleIndex = foot == .left ? JointIndex.leftAnkle : JointIndex.rightAnkle
-        let toe = frame.joints[toeIndex]
-        let ankle = frame.joints[ankleIndex]
-        if toe.score >= 0.50 {
-            return SelectedContact(
-                point: smoothedPoint(
-                    joint: toeIndex,
-                    frameIndex: frameIndex,
-                    fallback: toe,
-                    trajectories: trajectories
-                ),
-                joint: .bigToe,
-                eventType: .toeOff,
-                confidence: toe.score
-            )
-        }
-        return SelectedContact(
-            point: smoothedPoint(
-                joint: ankleIndex,
-                frameIndex: frameIndex,
-                fallback: ankle,
-                trajectories: trajectories
-            ),
-            joint: .ankle,
-            eventType: .toeOff,
-            confidence: ankle.score
-        )
-    }
-
-    static func findToeOff(
-        touchdown: Candidate,
-        stop: Int,
-        left: Trajectory,
-        right: Trajectory,
-        fps: Double,
-        prominence: Double
-    ) -> Int? {
-        let values = touchdown.foot == .left ? left.smoothY : right.smoothY
-        let start = min(values.count - 1, touchdown.frameIndex + max(2, Int(fps * 0.04)))
-        let upper = min(values.count - 1, stop)
-        guard start < upper else { return nil }
-        let departure = max(2, prominence * 0.5)
-        let groundY = values[touchdown.frameIndex]
-        for index in start..<upper where values[index] <= groundY - departure {
-            let next = min(index + 1, values.count - 1)
-            if values[next] <= groundY - departure { return index }
-        }
-        return nil
-    }
-
-    static func lowerAnklePoint(_ index: Int, left: Trajectory, right: Trajectory) -> AnalysisPoint {
-        if left.smoothY[index] > right.smoothY[index] {
-            return AnalysisPoint(x: left.smoothX[index], y: left.smoothY[index])
-        }
-        return AnalysisPoint(x: right.smoothX[index], y: right.smoothY[index])
-    }
-
     static func smoothedPoint(
         joint: Int,
         frameIndex: Int,
@@ -675,11 +422,6 @@ private extension ServerAlignedGaitProcessor {
             .filter { $0.cameraIndex == cameraIndex }
             .min(by: { abs($0.sourceFrame - sourceFrame) < abs($1.sourceFrame - sourceFrame) })?
             .speedMPS
-    }
-
-    static func distanceAlongTrack(_ lhs: AnalysisPoint?, _ rhs: AnalysisPoint?) -> Double? {
-        guard let lhs, let rhs else { return nil }
-        return abs(lhs.x - rhs.x)
     }
 
     static func interpolate(_ values: [Double?]) -> [Double] {
@@ -731,27 +473,6 @@ private extension ServerAlignedGaitProcessor {
             output.append(result)
         }
         return output
-    }
-
-    static func peakProminence(_ signal: [Double], at index: Int, window: Int) -> Double {
-        let leftStart = max(0, index - window)
-        let rightEnd = min(signal.count - 1, index + window)
-        let leftMinimum = signal[leftStart..<index].min() ?? signal[index]
-        let rightMinimum = signal[(index + 1)...rightEnd].min() ?? signal[index]
-        return signal[index] - max(leftMinimum, rightMinimum)
-    }
-
-    static func interquartileRange(_ values: [Double]) -> Double {
-        percentile(values, 0.75) - percentile(values, 0.25)
-    }
-
-    static func percentile(_ values: [Double], _ fraction: Double) -> Double {
-        guard !values.isEmpty else { return 0 }
-        let sorted = values.sorted()
-        let position = fraction * Double(sorted.count - 1)
-        let lower = Int(position.rounded(.down)), upper = Int(position.rounded(.up))
-        let ratio = position - Double(lower)
-        return sorted[lower] + (sorted[upper] - sorted[lower]) * ratio
     }
 
     static func mean(_ values: [Double]) -> Double? {

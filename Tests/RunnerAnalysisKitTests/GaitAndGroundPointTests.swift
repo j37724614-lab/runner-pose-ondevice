@@ -29,6 +29,11 @@ final class GaitAndGroundPointTests: XCTestCase {
         let touchdownFrames = [12, 24, 36, 48, 60, 72]
         let frames = (0..<84).map { index -> Pose2DFrame in
             var joints = baselineJoints(x: 100 + Double(index) * 6)
+            // Both feet at the body's x, so every step is the same length: with the left foot always
+            // 36 px behind the right, every other step would move 36 px and Server merges a
+            // touchdown that close to the previous one (touchdown.py `_dedupe_short_contacts`).
+            for joint in [15, 17, 18, 19] { joints[joint].x += 18 }
+            for joint in [16, 20, 21, 22] { joints[joint].x -= 18 }
             for touchdown in touchdownFrames {
                 let distance = abs(index - touchdown)
                 let pulse = max(0, 36 - Double(distance * distance) * 9)
