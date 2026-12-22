@@ -37,12 +37,17 @@ Use `HRNET_RELEASE_TAG` and `MOTIONAGFORMER_RELEASE_TAG` to select asset version
 | `coreml/HRNetRunnerWholeBody23.mlpackage` | [HRNetRunner](../Sources/RunnerPoseKit/PoseModel/HRNet/HRNetRunner.swift) (`resourceName`) — S4 pose | our `runner-analysis-pipeline` (`scripts/tools/convert_hrnet_to_coreml.py`, FP16, iOS 15+) | ~122 MB |
 | `coreml/HRNetRunnerWholeBody23.conversion.json` | contract reference (joint order, I/O shapes) — see `RunnerPose.swift`, `OutputSchemaTests.swift` | same | 1 KB |
 | `yolo/yolo26{n,s,m,l,x}.mlpackage` | `Sources/RunnerPoseKit/Pipeline/PersonDetector.swift` (`YOLO26Detector`: Core ML through Vision, decoded by `YOLOEnd2EndDecoder`) — S0 prescan + S2 gate | [ultralytics/yolo-ios-app v8.3.0 release](https://github.com/ultralytics/yolo-ios-app/releases/tag/v8.3.0), `yolo26<scale>.mlpackage.zip` (COCO detect, INT8, 640, NMS-free) | local package sizes vary by scale; x≈54 MB |
+| `yolo/yolo26l_1280.mlpackage` | `YOLO26Detector` as `DetectorModel.yolo26l1280` (not the default) — the input size Server detects at | `scripts/detector/export_yolo26_coreml.py models/yolo/yolo26l.pt --imgsz 1280` (fp16, 1280 x 1280, NMS-free) | 48 MB |
 | `coreml/MotionAGFormerSmall81.mlpackage` | `Sources/RunnerAnalysisKit/Pipeline/MotionAGFormer3DProcessor.swift` — Step 17 3D | small/AP3D conversion, `compute_precision` FP32 (`motionagformer_coreml_spike.py --variant small_ap3d --precision fp32`), `[1,81,17,3]`, runs on CPU only | ~20 MB |
 | `yolo/yolo26{n,s,m,l,x}.pt` | `scripts/parity/make_prescan_reference.py` (Linux tooling, `ultralytics.YOLO`) — **not** an iOS model | ultralytics assets (also mirrored in `runner-analysis-pipeline/models/`) | 5–114 MB |
 
 `yolo26x` is included as a high-accuracy BenchApp candidate because `yolo26l` can miss
 the runner in difficult frames. It is heavier on ANE, so the production default remains
 `yolo26l` until the same-video accuracy and performance comparison is complete.
+
+The input size matters more than the scale. Session 37d03be0 (runner about 60 x 95 px in a
+1280 x 720 frame), PyTorch, mean IoU with Server's boxes: L@640 0.744 (the device gave 0.742),
+X@640 0.763, L@1280 0.792, X@1280 0.801; frame 86 scored 0.47 / 0.43 / 0.86 / 0.85.
 
 ## Notes
 

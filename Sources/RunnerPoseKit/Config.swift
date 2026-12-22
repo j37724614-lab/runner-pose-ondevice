@@ -9,6 +9,9 @@ import CoreML
 /// `VNDetectHumanRectanglesRequest` (free, no AGPL) — optional comparison.
 public enum DetectorModel: String, CaseIterable, Sendable {
     case yolo26n, yolo26s, yolo26m, yolo26l, yolo26x
+    /// YOLO26-L at a 1280 input, as Server detects (Server runs X at 1280); not bundled by
+    /// default. scripts/detector/export_yolo26_coreml.py writes it.
+    case yolo26l1280 = "yolo26l_1280"
     case visionHuman
 
     /// Resource basename for the `.mlpackage` (nil for `visionHuman`).

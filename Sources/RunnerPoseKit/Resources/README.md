@@ -13,6 +13,7 @@ From the repository root, run `scripts/fetch_models.sh --scales l` to stage HRNe
 | `yolo26m.mlpackage` | same release, `yolo26m.mlpackage.zip` | detector candidate |
 | `yolo26l.mlpackage` | same release, `yolo26l.mlpackage.zip` | detector candidate — default |
 | `yolo26x.mlpackage` | same release, `yolo26x.mlpackage.zip` | detector candidate — high-accuracy benchmark |
+| `yolo26l_1280.mlpackage` | `scripts/detector/export_yolo26_coreml.py models/yolo/yolo26l.pt --imgsz 1280` | detector candidate — Server's 1280 input (`DetectorModel.yolo26l1280`) |
 
 ```bash
 # from the release page, per scale:

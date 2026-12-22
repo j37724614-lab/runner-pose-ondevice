@@ -2,8 +2,9 @@
 # One command on the Mac: the whole Local engine on the fixed video with the fixed anchors, then
 # the backend's Compare against the same Server run.
 #
-#   scripts/fixed_run/mac_fixed_run.sh               # run + Compare on the server
-#   scripts/fixed_run/mac_fixed_run.sh --no-compare  # run only (no network)
+#   scripts/fixed_run/mac_fixed_run.sh                           # run + Compare on the server
+#   scripts/fixed_run/mac_fixed_run.sh --no-compare              # run only (no network)
+#   scripts/fixed_run/mac_fixed_run.sh --detector yolo26l_1280   # another person detector
 #
 # 1. swift run LocalFixedRun: builds the request as the iPad app does, runs RunnerAnalysisEngine
 #    (Mix B 2D, Kalman leg fix, MotionAGFormer 3D, speed, gait), writes the result bundle to
@@ -23,7 +24,14 @@ PORT="${PORT:-9227}"
 SERVER_REPO="${SERVER_REPO:-/home/jeter/runner-pose-ondevice}"
 SERVER_PYTHON="${SERVER_PYTHON:-/home/jeter/.conda/envs/yolo_new/bin/python}"
 COMPARE=1
-if [[ "${1:-}" == "--no-compare" ]]; then COMPARE=0; fi
+EXTRA=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --no-compare) COMPARE=0; shift ;;
+    --detector) EXTRA+=(--detector "$2"); shift 2 ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+  esac
+done
 
 if [[ ! -f "$VIDEO" ]]; then
   echo "The fixed video is not at $VIDEO. Copy it once (see scripts/fixed_run/README.md)." >&2
@@ -34,7 +42,8 @@ stamp="$(date +%Y%m%d-%H%M%S)"
 out="$RUNS/$stamp"
 mkdir -p "$out"
 cd "$REPO"
-swift run -c release LocalFixedRun --case "$CASE" --video "$VIDEO" --out "$out" 2>&1 | tee "$out/run.log"
+swift run -c release LocalFixedRun --case "$CASE" --video "$VIDEO" --out "$out" ${EXTRA[@]+"${EXTRA[@]}"} 2>&1 \
+  | tee "$out/run.log"
 
 bundle="$(find "$out" -mindepth 1 -maxdepth 1 -type d ! -name '.*' | head -n 1)"
 if [[ -z "$bundle" ]]; then

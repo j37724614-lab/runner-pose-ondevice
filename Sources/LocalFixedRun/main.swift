@@ -15,6 +15,7 @@ import AVFoundation
 import CryptoKit
 import Foundation
 import RunnerAnalysisKit
+import RunnerPoseKit
 
 struct FixedCase: Decodable {
     struct Video: Decodable {
@@ -77,28 +78,40 @@ struct Options {
     var caseURL: URL
     var videoURL: URL
     var outputURL: URL
+    /// The person detector, as `DetectorModel` raw values name them; the app's default otherwise.
+    var detector: DetectorModel?
 
     static func parse(_ arguments: [String]) throws -> Options {
         var values: [String: String] = [:]
         var index = 1
         while index < arguments.count {
             let key = arguments[index]
-            guard ["--case", "--video", "--out"].contains(key), index + 1 < arguments.count else {
-                throw FixedRunError("usage: LocalFixedRun --case CASE.json --video VIDEO.mp4 --out DIR")
+            guard ["--case", "--video", "--out", "--detector"].contains(key), index + 1 < arguments.count else {
+                throw FixedRunError(usage)
             }
             values[key] = (arguments[index + 1] as NSString).expandingTildeInPath
             index += 2
         }
         guard let caseFile = values["--case"], let video = values["--video"], let out = values["--out"] else {
-            throw FixedRunError("usage: LocalFixedRun --case CASE.json --video VIDEO.mp4 --out DIR")
+            throw FixedRunError(usage)
+        }
+        var detector: DetectorModel?
+        if let name = values["--detector"] {
+            guard let model = DetectorModel(rawValue: name) else {
+                throw FixedRunError("unknown detector \(name); one of \(DetectorModel.allCases.map(\.rawValue))")
+            }
+            detector = model
         }
         return Options(
             caseURL: URL(fileURLWithPath: caseFile),
             videoURL: URL(fileURLWithPath: video),
-            outputURL: URL(fileURLWithPath: out, isDirectory: true)
+            outputURL: URL(fileURLWithPath: out, isDirectory: true),
+            detector: detector
         )
     }
 }
+
+let usage = "usage: LocalFixedRun --case CASE.json --video VIDEO.mp4 --out DIR [--detector yolo26l_1280]"
 
 struct FixedRunError: Error, CustomStringConvertible {
     var description: String
@@ -245,8 +258,13 @@ do {
     print("case \(fixed.name): \(options.videoURL.lastPathComponent) \(video.width)x\(video.height) "
         + "\(format(video.fps, 3)) fps \(video.frameCount) frames, 3D \(CoreMLMotionAGFormerPredictor.isBundled ? "on" : "OFF (model not bundled)")")
 
+    // RunnerPose2DAdapter() is the app's: Server's 2D model with the default detector.
+    var poseConfig = Config()
+    poseConfig.poseModelID = PoseModelCatalog.serverModelID
+    if let detector = options.detector { poseConfig.detectorModel = detector }
+    print("detector \(poseConfig.detectorModel.rawValue), threshold \(poseConfig.detectorConf)")
     let engine = RunnerAnalysisEngine(
-        pose2D: RunnerPose2DAdapter(),
+        pose2D: RunnerPose2DAdapter(config: poseConfig),
         pose3D: CoreMLMotionAGFormerPredictor.isBundled ? OnDemandMotionAGFormer3DProcessor() : nil,
         storage: LocalAnalysisResultStore(rootURL: options.outputURL)
     )

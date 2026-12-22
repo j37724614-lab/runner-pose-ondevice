@@ -90,7 +90,7 @@ let package = Package(
         // Server: scripts/fixed_run/mac_fixed_run.sh.
         .executableTarget(
             name: "LocalFixedRun",
-            dependencies: ["RunnerAnalysisKit"]
+            dependencies: ["RunnerAnalysisKit", "RunnerPoseKit"]
         ),
         .testTarget(
             name: "RunnerPoseKitTests",
