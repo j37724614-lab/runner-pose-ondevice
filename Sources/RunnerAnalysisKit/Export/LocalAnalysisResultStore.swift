@@ -90,18 +90,21 @@ public actor LocalAnalysisResultStore: AnalysisResultStoring {
         }
         let stepsData = try gait.map { try encoder.encode($0.steps) }
         let overlayBytes = try pose2D.overlayVideoURL.map { try Self.fileSize(at: $0) } ?? 0
-        let expectedWriteBytes = Int64(
-            poseData.count
-                + (pose2D.diagnosticsJSON?.count ?? 0)
-                + (pose2D.perFrameDiagnosticsCSV?.count ?? 0)
-                + (pose2D.legIdentityKalmanCSV?.count ?? 0)
-        )
-            + Int64(pose3DData?.count ?? 0)
-            + Int64(anglesData?.count ?? 0)
-            + Int64(kinematicsData?.count ?? 0)
-            + Int64(legIdentityData?.count ?? 0)
-            + Int64(contactsData?.count ?? 0)
-            + Int64(stepsData?.count ?? 0)
+        // Summed from a typed list: one long `+` chain of optionals is too much for the
+        // type checker in release builds.
+        let writtenCounts: [Int] = [
+            poseData.count,
+            pose2D.diagnosticsJSON?.count ?? 0,
+            pose2D.perFrameDiagnosticsCSV?.count ?? 0,
+            pose2D.legIdentityKalmanCSV?.count ?? 0,
+            pose3DData?.count ?? 0,
+            anglesData?.count ?? 0,
+            kinematicsData?.count ?? 0,
+            legIdentityData?.count ?? 0,
+            contactsData?.count ?? 0,
+            stepsData?.count ?? 0,
+        ]
+        let expectedWriteBytes: Int64 = writtenCounts.reduce(Int64(0)) { $0 + Int64($1) }
             + overlayBytes
             + 1024 * 1024
         if let available = try capacityProvider.availableCapacity(at: rootURL) {
