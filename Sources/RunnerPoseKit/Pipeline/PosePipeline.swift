@@ -4,10 +4,13 @@ import Foundation
 
 /// Drives S0…S5 for one video and produces the `RunnerPose` stream + a `BenchReport`.
 ///
-/// **This is the P1 naive baseline: strictly sequential, one frame at a time.**
-/// The bounded-parallel version (five stages, depth-limited channel, back-pressure)
-/// is the headline P2 optimisation — see 規劃書 §04 管線並行. Keep this version around
-/// as the correctness reference and the "naive" row in the §08 matrix.
+/// Frames are read, detected, tracked, gated and cropped in order on the calling task; the pose
+/// model and its decoder run on a `PoseWorker` behind them, up to `config.maxInFlight` frames deep
+/// (規劃書 §04 管線並行). Nothing a frame's box depends on reads a pose (the tracker, the runner
+/// pick and the start/end lines all work from boxes), so overlapping them changes no output:
+/// poses and rows come out in frame order, the same as with `maxInFlight` 1, which runs every pose
+/// before reading the next frame and is the sequential correctness reference (the "naive" row of
+/// the §08 matrix).
 struct PosePipeline {
     let config: Config
     let detector: PersonDetector
@@ -75,23 +78,52 @@ struct PosePipeline {
         typealias Emission = (pose: RunnerPose, row: PerFrameRow)
         var crossedStart = config.regionOfInterest == nil
         var trackEnded = false
-        var preRollBuffer: [Emission] = []
-        var startCandidateBuffer: [(projection: Double, emission: Emission)] = []
+        var preRollBuffer: [Int] = []
+        var startCandidateBuffer: [(projection: Double, frameIndex: Int)] = []
 
-        func emit(_ emission: Emission) {
-            emittedPoseCount += 1
-            if emission.pose.valid { validPoseCount += 1 }
-            onPose(emission.pose)
-            rows.append(emission.row)
+        // S4/S5 run on the pose worker while this loop reads, detects and crops the next frames
+        // (規劃書 §04 管線並行). Up to `maxInFlight` frames are between cropped and posed; with 1
+        // every pose finishes before the next frame is read, the sequential baseline.
+        let poseWorker = PoseWorker(estimator: poseEstimator, decoder: decoder, spec: modelSpec)
+        let window = InFlightWindow<PoseTicket, PoseWorker.Output>(capacity: config.maxInFlight - 1)
+
+        // The start/end gate decides from boxes alone, as frames are read, but a frame's pose can
+        // come back later. `released` lists the frames the gate let through, in frame order;
+        // `readyToEmit` holds each frame's pose and row once known; `emitReady` emits released
+        // frames in order as they become ready.
+        var released: [Int] = []
+        var nextRelease = 0
+        var readyToEmit: [Int: Emission] = [:]
+
+        func emitReady() {
+            while nextRelease < released.count,
+                  let emission = readyToEmit.removeValue(forKey: released[nextRelease]) {
+                nextRelease += 1
+                emittedPoseCount += 1
+                if emission.pose.valid { validPoseCount += 1 }
+                onPose(emission.pose)
+                rows.append(emission.row)
+            }
+            // Frames the gate dropped (pre-roll beyond five, start candidates it reset, no
+            // projection) are posed but never released; forget them once no buffer can still
+            // release them, so memory stays at the gate's few frames, as in the sequential loop.
+            let stillReleasable = [
+                nextRelease < released.count ? released[nextRelease] : nil,
+                preRollBuffer.first,
+                startCandidateBuffer.first?.frameIndex,
+            ].compactMap { $0 }.min()
+            if let first = readyToEmit.keys.min(), first < (stillReleasable ?? .max) {
+                readyToEmit = readyToEmit.filter { $0.key >= (stillReleasable ?? .max) }
+            }
         }
 
         /// Server parity: retain at most five frames before the start line,
         /// require three monotonically advancing frames to confirm the start,
-        /// then stop after emitting the first frame that reaches the end line.
-        func consume(_ emission: Emission, projection: Double?) {
+        /// then stop after releasing the first frame that reaches the end line.
+        func consume(_ frameIndex: Int, projection: Double?) {
             guard !trackEnded else { return }
             guard let region = config.regionOfInterest else {
-                emit(emission)
+                released.append(frameIndex)
                 return
             }
             guard let projection else { return }
@@ -99,7 +131,7 @@ struct PosePipeline {
             if !crossedStart {
                 if projection < 0 {
                     startCandidateBuffer.removeAll(keepingCapacity: true)
-                    preRollBuffer.append(emission)
+                    preRollBuffer.append(frameIndex)
                     if preRollBuffer.count > 5 { preRollBuffer.removeFirst() }
                     return
                 }
@@ -108,12 +140,12 @@ struct PosePipeline {
                    projection <= previous {
                     startCandidateBuffer.removeAll(keepingCapacity: true)
                 }
-                startCandidateBuffer.append((projection, emission))
+                startCandidateBuffer.append((projection, frameIndex))
                 guard startCandidateBuffer.count >= 3 else { return }
 
                 crossedStart = true
-                preRollBuffer.forEach(emit)
-                startCandidateBuffer.forEach { emit($0.emission) }
+                released.append(contentsOf: preRollBuffer)
+                released.append(contentsOf: startCandidateBuffer.map(\.frameIndex))
                 preRollBuffer.removeAll(keepingCapacity: false)
                 startCandidateBuffer.removeAll(keepingCapacity: false)
                 if let span = region.pixelSpan, projection >= span {
@@ -122,11 +154,31 @@ struct PosePipeline {
                 return
             }
 
-            emit(emission)
+            released.append(frameIndex)
             if let span = region.pixelSpan, projection >= span {
                 trackEnded = true
             }
         }
+
+        /// Frames back from the pose worker: file their timings, make their poses and rows.
+        func fileResults(_ results: [(ticket: PoseTicket, value: PoseWorker.Output)]) {
+            for (ticket, output) in results { fileResult(ticket, output) }
+        }
+
+        func fileResult(_ ticket: PoseTicket, _ output: PoseWorker.Output) {
+            timer.record(.poseInference, ms: output.inferenceMs)
+            timer.record(.postproc, ms: output.postprocMs)
+            let pose = RunnerPose(frameIndex: ticket.frameIndex, timestamp: ticket.timestamp,
+                                  bbox: ticket.box, joints: output.joints, valid: true,
+                                  bboxExtrapolated: ticket.extrapolated)
+            let validRow = row(
+                frameIndex: ticket.frameIndex, timestamp: ticket.timestamp, valid: true,
+                extrapolated: ticket.extrapolated, detectMs: ticket.detectMs, warpMs: ticket.warpMs,
+                poseInferenceMs: output.inferenceMs, postMs: output.postprocMs, thermal: thermal
+            )
+            readyToEmit[ticket.frameIndex] = (pose, validRow)
+        }
+
         config.progressHandler?(.init(
             stage: .processing,
             currentFrame: 0,
@@ -134,137 +186,138 @@ struct PosePipeline {
             message: "Processing \(prescanResult.ranges.reduce(0) { $0 + $1.numFrames }) kept frames"
         ))
 
-        try await VideoFrameReader.forEachFrame(url: url, in: prescanResult.ranges) { frame in
-            try Task.checkCancellation()
-            guard !trackEnded else { return }
-            if emittedPoseCount == 0 || emittedPoseCount % 30 == 0 {
-                config.progressHandler?(.init(
-                    stage: .processing,
-                    currentFrame: frame.frameIndex,
-                    totalFrames: prescanResult.totalFrames,
-                    message: "Processing frame \(frame.frameIndex)"
-                ))
-            }
-
-            var detectMs = 0.0, warpMs = 0.0, postMs = 0.0
-            let frameSize = frame.frameSize
-
-            // S2 — detect (cadence) or extrapolate, then gate.
-            let isDetectFrame = frame.frameIndex % config.detectorCadence == 0
-                || tracker.coastedFrames >= config.trackerStalenessLimit
-            var box: BBox?
-            var extrapolated = false
-
-            if isDetectFrame {
-                DebugLog.mark("Pipeline: frame \(frame.frameIndex) detect begin")
-                let dT0 = DispatchTime.now().uptimeNanoseconds
-                let dets = try await detector.detect(frame.pixelBuffer, frameSize: frameSize)
-                detectMs = Double(DispatchTime.now().uptimeNanoseconds - dT0) / 1_000_000
-                DebugLog.mark("Pipeline: frame \(frame.frameIndex) detect end dets=\(dets.count) ms=\(Int(detectMs))")
-                typealias Candidate = (id: Int, detection: Detection)
-                let tracked: [ByteTracker.Track] = personTracker.update(
-                    dets.filter { $0.confidence >= config.detectorConf }
-                )
-                let tracks: [Candidate] = tracked
-                    .map { (id: $0.id, detection: Detection(box: $0.box.truncatedToPixels, confidence: $0.score)) }
-                    .filter { detector.qualifies($0.detection, config: config) }
-                // Once past the start line the runner stays the same track; before it, and when
-                // that track is gone, the rule that picked a detection picks a track.
-                var runner: Candidate? = crossedStart ? tracks.first(where: { $0.id == runnerTrackID }) : nil
-                if runner == nil, let picked = detector.pickRunner(
-                    tracks.map(\.detection),
-                    near: crossedStart ? tracker.lastBox : nil,
-                    frameSize: frameSize,
-                    config: config,
-                    preferNearestStart: !crossedStart
-                ) {
-                    runner = tracks.first(where: { $0.detection.box == picked.box })
+        do {
+            try await VideoFrameReader.forEachFrame(url: url, in: prescanResult.ranges) { frame in
+                try Task.checkCancellation()
+                guard !trackEnded else { return }
+                if emittedPoseCount == 0 || emittedPoseCount % 30 == 0 {
+                    config.progressHandler?(.init(
+                        stage: .processing,
+                        currentFrame: frame.frameIndex,
+                        totalFrames: prescanResult.totalFrames,
+                        message: "Processing frame \(frame.frameIndex)"
+                    ))
                 }
-                if let runner {
-                    runnerTrackID = runner.id
-                    tracker.observe(box: runner.detection.box, frame: frame.frameIndex)
-                    box = runner.detection.box
-                    detectionFrames += 1
-                } else {
+
+                var detectMs = 0.0, warpMs = 0.0
+                let frameSize = frame.frameSize
+
+                // S2 — detect (cadence) or extrapolate, then gate.
+                let isDetectFrame = frame.frameIndex % config.detectorCadence == 0
+                    || tracker.coastedFrames >= config.trackerStalenessLimit
+                var box: BBox?
+                var extrapolated = false
+
+                if isDetectFrame {
+                    DebugLog.mark("Pipeline: frame \(frame.frameIndex) detect begin")
+                    let dT0 = DispatchTime.now().uptimeNanoseconds
+                    let dets = try await detector.detect(frame.pixelBuffer, frameSize: frameSize)
+                    detectMs = Double(DispatchTime.now().uptimeNanoseconds - dT0) / 1_000_000
+                    DebugLog.mark("Pipeline: frame \(frame.frameIndex) detect end dets=\(dets.count) ms=\(Int(detectMs))")
+                    typealias Candidate = (id: Int, detection: Detection)
+                    let tracked: [ByteTracker.Track] = personTracker.update(
+                        dets.filter { $0.confidence >= config.detectorConf }
+                    )
+                    let tracks: [Candidate] = tracked
+                        .map { (id: $0.id, detection: Detection(box: $0.box.truncatedToPixels, confidence: $0.score)) }
+                        .filter { detector.qualifies($0.detection, config: config) }
+                    // Once past the start line the runner stays the same track; before it, and when
+                    // that track is gone, the rule that picked a detection picks a track.
+                    var runner: Candidate? = crossedStart ? tracks.first(where: { $0.id == runnerTrackID }) : nil
+                    if runner == nil, let picked = detector.pickRunner(
+                        tracks.map(\.detection),
+                        near: crossedStart ? tracker.lastBox : nil,
+                        frameSize: frameSize,
+                        config: config,
+                        preferNearestStart: !crossedStart
+                    ) {
+                        runner = tracks.first(where: { $0.detection.box == picked.box })
+                    }
+                    if let runner {
+                        runnerTrackID = runner.id
+                        tracker.observe(box: runner.detection.box, frame: frame.frameIndex)
+                        box = runner.detection.box
+                        detectionFrames += 1
+                    } else {
+                        tracker.reset()
+                        poseCropTracker.reset()
+                    }
+                } else if let predicted = tracker.predict(frame: frame.frameIndex) {
+                    if config.regionOfInterest?.contains(predicted) ?? true {
+                        box = predicted
+                        extrapolated = true
+                        extrapolatedFrames += 1
+                    } else {
+                        tracker.reset()
+                        poseCropTracker.reset()
+                    }
+                }
+
+                guard let box else {
+                    poseCropTracker.reset()
+                    skippedByGate += 1
+                    DebugLog.mark("Pipeline: frame \(frame.frameIndex) skipped by gate")
+                    if crossedStart {
+                        let pose = RunnerPose(frameIndex: frame.frameIndex, timestamp: frame.timestamp,
+                                              bbox: nil, joints: [], valid: false, bboxExtrapolated: extrapolated)
+                        let invalidRow = row(
+                            frameIndex: frame.frameIndex, timestamp: frame.timestamp, valid: false,
+                            extrapolated: extrapolated, detectMs: detectMs, warpMs: 0, poseInferenceMs: 0,
+                            postMs: 0, thermal: thermal
+                        )
+                        readyToEmit[frame.frameIndex] = (pose, invalidRow)
+                        released.append(frame.frameIndex)
+                        emitReady()
+                    }
+                    return
+                }
+
+                // S3 — crop & warp
+                // Keep the runner's tracked box for output/ROI/kinematics. HRNet gets a
+                // temporally stabilized crop so a one-frame tight detection does not crop limbs.
+                let poseCropBox = modelSpec.output.kind == .simcc
+                    ? box
+                    : poseCropTracker.cropBox(
+                        for: box,
+                        frame: frame.frameIndex,
+                        frameSize: frameSize,
+                        centerAlpha: config.poseCropCenterAlpha,
+                        shrinkRetention: config.poseCropShrinkRetention
+                    )
+                DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp begin")
+                let w0 = DispatchTime.now().uptimeNanoseconds
+                let warp = try cropWarp.makeCrop(from: frame.pixelBuffer, box: poseCropBox,
+                                                 frameSize: frameSize)
+                warpMs = StageTimer.elapsedMs(since: w0)
+                DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp end ms=\(Int(warpMs))")
+
+                timer.record(.detect, ms: detectMs)
+                timer.record(.warp, ms: warpMs)
+
+                // S4 + S5 — pose and decode on the pose worker; frames that finished come back here.
+                let ticket = PoseTicket(frameIndex: frame.frameIndex, timestamp: frame.timestamp, box: box,
+                                        extrapolated: extrapolated, detectMs: detectMs, warpMs: warpMs)
+                let job = PoseWorker.Job(frameIndex: frame.frameIndex, crop: warp.crop, warp: warp.info)
+                fileResults(try await window.submit(ticket, { try await poseWorker.pose(job) }))
+                consume(frame.frameIndex, projection: config.regionOfInterest?.projection(box))
+                emitReady()
+                if trackEnded {
                     tracker.reset()
                     poseCropTracker.reset()
                 }
-            } else if let predicted = tracker.predict(frame: frame.frameIndex) {
-                if config.regionOfInterest?.contains(predicted) ?? true {
-                    box = predicted
-                    extrapolated = true
-                    extrapolatedFrames += 1
-                } else {
-                    tracker.reset()
-                    poseCropTracker.reset()
-                }
             }
-
-            guard let box else {
-                poseCropTracker.reset()
-                skippedByGate += 1
-                DebugLog.mark("Pipeline: frame \(frame.frameIndex) skipped by gate")
-                let pose = RunnerPose(frameIndex: frame.frameIndex, timestamp: frame.timestamp,
-                                      bbox: nil, joints: [], valid: false, bboxExtrapolated: extrapolated)
-                let invalidRow = row(
-                    frame, valid: false, extrapolated: extrapolated,
-                    detectMs: detectMs, warpMs: 0, poseInferenceMs: 0, postMs: 0, thermal: thermal
-                )
-                if crossedStart { emit((pose, invalidRow)) }
-                return
-            }
-
-            // S3 — crop & warp
-            // Keep the runner's tracked box for output/ROI/kinematics. HRNet gets a
-            // temporally stabilized crop so a one-frame tight detection does not crop limbs.
-            let poseCropBox = modelSpec.output.kind == .simcc
-                ? box
-                : poseCropTracker.cropBox(
-                    for: box,
-                    frame: frame.frameIndex,
-                    frameSize: frameSize,
-                    centerAlpha: config.poseCropCenterAlpha,
-                    shrinkRetention: config.poseCropShrinkRetention
-                )
-            DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp begin")
-            let w0 = DispatchTime.now().uptimeNanoseconds
-            let warp = try cropWarp.makeCrop(from: frame.pixelBuffer, box: poseCropBox,
-                                             frameSize: frameSize)
-            warpMs = ms(since: w0)
-            DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp end ms=\(Int(warpMs))")
-
-            // S4 — Pose inference
-            DebugLog.mark("Pipeline: frame \(frame.frameIndex) \(modelSpec.id) begin")
-            let poseStarted = DispatchTime.now().uptimeNanoseconds
-            let prediction = try poseEstimator.predictOutput(crop: warp.crop)
-            let poseInferenceMs = ms(since: poseStarted)
-            DebugLog.mark("Pipeline: frame \(frame.frameIndex) \(modelSpec.id) end ms=\(Int(poseInferenceMs))")
-
-            // S5 — Decode into source pixels, then reorder to WholeBody23.
-            DebugLog.mark("Pipeline: frame \(frame.frameIndex) postproc begin")
-            let p0 = DispatchTime.now().uptimeNanoseconds
-            let native = try decoder.decode(prediction, center: warp.info.center, scale: warp.info.scale)
-            let joints = CanonicalJoints.map(native, spec: modelSpec)
-            postMs = ms(since: p0)
-            DebugLog.mark("Pipeline: frame \(frame.frameIndex) postproc end ms=\(Int(postMs))")
-
-            timer.record(.detect, ms: detectMs)
-            timer.record(.warp, ms: warpMs)
-            timer.record(.poseInference, ms: poseInferenceMs)
-            timer.record(.postproc, ms: postMs)
-
-            let pose = RunnerPose(frameIndex: frame.frameIndex, timestamp: frame.timestamp,
-                                  bbox: box, joints: joints, valid: true, bboxExtrapolated: extrapolated)
-            let validRow = row(
-                frame, valid: true, extrapolated: extrapolated,
-                detectMs: detectMs, warpMs: warpMs, poseInferenceMs: poseInferenceMs, postMs: postMs,
-                thermal: thermal
-            )
-            consume((pose, validRow), projection: config.regionOfInterest?.projection(box))
-            if trackEnded {
-                tracker.reset()
-                poseCropTracker.reset()
-            }
+            fileResults(try await window.drain())
+        } catch {
+            // The sequential loop had posed and emitted every frame before the one that failed or
+            // was cancelled: finish the frames still in the worker and emit what the gate released,
+            // so callers see the same poses, and no prediction runs on past this run.
+            fileResults(await window.settle())
+            emitReady()
+            throw error
+        }
+        emitReady()
+        if nextRelease != released.count {
+            throw RunnerPoseError.framesWithoutPose(released.count - nextRelease)
         }
 
         // ---- assemble report ----
@@ -333,12 +386,12 @@ struct PosePipeline {
 
     // MARK: - small timing helpers
 
-    private func row(_ f: DecodedFrame, valid: Bool, extrapolated: Bool,
+    private func row(frameIndex: Int, timestamp: CMTime, valid: Bool, extrapolated: Bool,
                      detectMs: Double, warpMs: Double, poseInferenceMs: Double, postMs: Double,
                      thermal: ThermalSampler) -> PerFrameRow {
         PerFrameRow(
-            frameIndex: f.frameIndex,
-            timeSeconds: f.timestamp.seconds,
+            frameIndex: frameIndex,
+            timeSeconds: timestamp.seconds,
             valid: valid,
             bboxExtrapolated: extrapolated,
             decodeMs: 0, // S1 timing is folded into the stream; TODO(mac): expose per-frame decode
@@ -352,7 +405,12 @@ struct PosePipeline {
     }
 }
 
-/// Milliseconds elapsed since a `DispatchTime.now().uptimeNanoseconds` mark.
-private func ms(since t0: UInt64) -> Double {
-    Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000
+/// What the frame loop knew about a frame when it handed the crop to the pose worker.
+private struct PoseTicket {
+    var frameIndex: Int
+    var timestamp: CMTime
+    var box: BBox
+    var extrapolated: Bool
+    var detectMs: Double
+    var warpMs: Double
 }

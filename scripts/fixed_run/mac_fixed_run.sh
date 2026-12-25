@@ -5,6 +5,7 @@
 #   scripts/fixed_run/mac_fixed_run.sh                           # run + Compare on the server
 #   scripts/fixed_run/mac_fixed_run.sh --no-compare              # run only (no network)
 #   scripts/fixed_run/mac_fixed_run.sh --detector yolo26l_1280   # another person detector
+#   scripts/fixed_run/mac_fixed_run.sh --max-in-flight 1         # sequential 2D, the pipelining reference
 #
 # 1. swift run LocalFixedRun: builds the request as the iPad app does, runs RunnerAnalysisEngine
 #    (Mix B 2D, Kalman leg fix, MotionAGFormer 3D, speed, gait), writes the result bundle to
@@ -29,6 +30,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-compare) COMPARE=0; shift ;;
     --detector) EXTRA+=(--detector "$2"); shift 2 ;;
+    --max-in-flight) EXTRA+=(--max-in-flight "$2"); shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done

@@ -80,13 +80,16 @@ struct Options {
     var outputURL: URL
     /// The person detector, as `DetectorModel` raw values name them; the app's default otherwise.
     var detector: DetectorModel?
+    /// Frames between cropped and posed (`Config.maxInFlight`); the app's default otherwise.
+    /// 1 is the sequential baseline that pipelined runs are compared against.
+    var maxInFlight: Int?
 
     static func parse(_ arguments: [String]) throws -> Options {
         var values: [String: String] = [:]
         var index = 1
         while index < arguments.count {
             let key = arguments[index]
-            guard ["--case", "--video", "--out", "--detector"].contains(key), index + 1 < arguments.count else {
+            guard ["--case", "--video", "--out", "--detector", "--max-in-flight"].contains(key), index + 1 < arguments.count else {
                 throw FixedRunError(usage)
             }
             values[key] = (arguments[index + 1] as NSString).expandingTildeInPath
@@ -102,16 +105,24 @@ struct Options {
             }
             detector = model
         }
+        var maxInFlight: Int?
+        if let depth = values["--max-in-flight"] {
+            guard let value = Int(depth), value >= 1 else {
+                throw FixedRunError("--max-in-flight takes a whole number of frames, 1 or more")
+            }
+            maxInFlight = value
+        }
         return Options(
             caseURL: URL(fileURLWithPath: caseFile),
             videoURL: URL(fileURLWithPath: video),
             outputURL: URL(fileURLWithPath: out, isDirectory: true),
-            detector: detector
+            detector: detector,
+            maxInFlight: maxInFlight
         )
     }
 }
 
-let usage = "usage: LocalFixedRun --case CASE.json --video VIDEO.mp4 --out DIR [--detector yolo26l_1280]"
+let usage = "usage: LocalFixedRun --case CASE.json --video VIDEO.mp4 --out DIR [--detector yolo26l_1280] [--max-in-flight N]"
 
 struct FixedRunError: Error, CustomStringConvertible {
     var description: String
@@ -262,7 +273,9 @@ do {
     var poseConfig = Config()
     poseConfig.poseModelID = PoseModelCatalog.serverModelID
     if let detector = options.detector { poseConfig.detectorModel = detector }
-    print("detector \(poseConfig.detectorModel.rawValue), threshold \(poseConfig.detectorConf)")
+    if let depth = options.maxInFlight { poseConfig.maxInFlight = depth }
+    print("detector \(poseConfig.detectorModel.rawValue), threshold \(poseConfig.detectorConf), "
+        + "frames in flight \(poseConfig.maxInFlight)")
     let engine = RunnerAnalysisEngine(
         pose2D: RunnerPose2DAdapter(config: poseConfig),
         pose3D: CoreMLMotionAGFormerPredictor.isBundled ? OnDemandMotionAGFormer3DProcessor() : nil,

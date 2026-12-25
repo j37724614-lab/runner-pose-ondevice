@@ -27,6 +27,11 @@ public struct StageTimer: Sendable {
         return out
     }
 
+    /// Milliseconds elapsed since a `DispatchTime.now().uptimeNanoseconds` mark.
+    static func elapsedMs(since t0: UInt64) -> Double {
+        Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000
+    }
+
     public mutating func record(_ stage: Stage, ms: Double) {
         samples[stage, default: []].append(ms)
     }

@@ -13,6 +13,8 @@ public enum RunnerPoseError: Error, CustomStringConvertible {
     case warpFailed(vImage_Error)
     case heatmapShapeMismatch(got: [Int], expected: [Int])
     case cancelled
+    /// Frames the start/end gate let through that never got a pose; a pipeline bug.
+    case framesWithoutPose(Int)
 
     public var description: String {
         switch self {
@@ -36,6 +38,8 @@ public enum RunnerPoseError: Error, CustomStringConvertible {
             return "HRNet output shape \(got), expected \(expected)."
         case .cancelled:
             return "Cancelled."
+        case .framesWithoutPose(let count):
+            return "\(count) frames passed the start/end lines but never got a 2D pose."
         }
     }
 }

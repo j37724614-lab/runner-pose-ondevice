@@ -97,9 +97,12 @@ public struct Config: Sendable {
     public var regionOfInterest: RunnerRegionOfInterest?
 
     // ---- concurrency / memory ----
-    /// Reserved depth for the future bounded-parallel S1–S5 pipeline.
-    /// The current production pipeline is sequential, so this value is report metadata only.
-    public var maxInFlight: Int = 3
+    /// Frames between cropped and posed: the frame loop reads, detects and crops ahead while
+    /// the pose worker runs the model (規劃書 §04 管線並行). 1 is the sequential baseline (every
+    /// pose before the next frame); outputs are the same at any depth. Each extra frame holds one
+    /// model-sized crop. Stays 1 until the pipelined depth is measured on the iPad; LocalFixedRun
+    /// and BenchApp set it per run.
+    public var maxInFlight: Int = 1
 
     // ---- thermal ----
     /// Under `.serious` thermal state, stretch `detectorCadence` and drop processing rate.
