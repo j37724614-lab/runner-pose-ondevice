@@ -23,8 +23,10 @@ final class CameraPartTests: XCTestCase {
         let whole = await collect(await engine(store: wholeStore).analyze(request))
         XCTAssertEqual(whole.last?.stage, .completed, "\(String(describing: whole.last?.error))")
 
-        // the second camera's part arrives first
-        let parts = [try await part(of: request, camera: 1), try await part(of: request, camera: 0)]
+        // the second camera's part arrives first; its phone's user typed another lane width
+        var second = request
+        second.kinematicsPolicy.laneWidthM = 5.2
+        let parts = [try await part(of: second, camera: 1), try await part(of: request, camera: 0)]
         let combinedStore = RecordingStore()
         let events = await collect(
             await engine(store: combinedStore).combine(partsAt: parts, requestID: take, cameraCount: 2)

@@ -97,10 +97,13 @@ struct CameraPart: Codable, Sendable {
 
     private var cameraIndex: Int { request.cameras.first?.cameraIndex ?? -1 }
 
-    /// The request without its camera: the same on every phone of a take.
+    /// The request without its camera: the same on every phone of a take. Each phone knows only the
+    /// lane width its own user typed; the camera stages do not use it, and the take gets camera
+    /// 0's, as when one phone has every video.
     private var settings: AnalysisRequest {
         var settings = request
         settings.cameras = []
+        settings.kinematicsPolicy.laneWidthM = 0
         return settings
     }
 
