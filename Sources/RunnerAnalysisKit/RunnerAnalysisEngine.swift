@@ -124,6 +124,7 @@ public actor RunnerAnalysisEngine {
     /// The camera stages of the one camera in `request`, whatever its index, written to
     /// `directory` as a ``CameraPart``. The `completed` event's message is that file's path.
     /// Fails when the runner is not in the video: a take must not be combined without a camera.
+    /// A long jump's part holds the 2D poses only: Server's rules finish it, not ``combine``.
     public func analyzeCamera(
         _ request: AnalysisRequest,
         into directory: URL
@@ -164,6 +165,9 @@ public actor RunnerAnalysisEngine {
                 let take = try CameraPart.joined(
                     urls.map(CameraPart.read(from:)), requestID: requestID, cameraCount: cameraCount
                 )
+                guard take.request.analysisKind != .longJump else {
+                    throw RunnerAnalysisError.invalidRequest("A long jump is finished by Server.")
+                }
                 try Self.validate(take.request)
                 return take
             }
@@ -251,6 +255,12 @@ public actor RunnerAnalysisEngine {
         run.temporaryFile = detected2D.overlayVideoURL
         try Task.checkCancellation()
         run.complete(.pose2d, durationSeconds: detected2D.durationSeconds)
+        // Server analyses a long jump from the 2D poses and does the rest itself: the direction,
+        // the lines (the runway camera is needed past its end line), the leg fix and 3D.
+        if request.analysisKind == .longJump {
+            run.skip(.pose3d, warning: Self.longJumpOnServerWarning)
+            return CameraStages(stored2D: detected2D, corrected2D: detected2D)
+        }
         // Later stages measure along the same start -> end lines the 2D stage tracked with.
         let stageRequest = request.turningAround(cameraIndices: detected2D.reversedCameraIndices)
         // and, like Server, only analyse the frames between those lines.
@@ -414,6 +424,7 @@ public actor RunnerAnalysisEngine {
         return storedResult.bundleURL
     }
 
+    static let longJumpOnServerWarning = "Server makes a long jump's 3D from the 2D poses."
     static let missing3DWarning =
         "\(CoreMLMotionAGFormerPredictor.resourceName) is not bundled; 3D and angles were skipped."
 

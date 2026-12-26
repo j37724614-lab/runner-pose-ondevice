@@ -109,6 +109,36 @@ final class CameraPartTests: XCTestCase {
         XCTAssertEqual(error?.message.contains("update the App"), true)
     }
 
+    /// Server's rules finish a long jump: it gets every frame the model saw, past the end line too,
+    /// under the model's own left and right.
+    func testALongJumpsPartHasThe2DPosesOnly() async throws {
+        var request = only(0, of: try twoCameras())
+        request.analysisKind = .longJump
+        let events = await collect(await engine().analyzeCamera(request, into: directory))
+        XCTAssertEqual(events.map(\.stage), [
+            .validating, .validating, .pose2d, .pose2d, .pose3d, .export, .export, .completed,
+        ])
+        let part = URL(fileURLWithPath: try XCTUnwrap(events.last?.message))
+        let stages = try CameraPart.read(from: part).stages
+        let detected = try await StoredPoses().process(request: request)
+        XCTAssertEqual(stages.stored2D.frames, detected.frames)
+        XCTAssertNil(stages.pose3D)
+
+        let error = await collect(
+            await engine().combine(partsAt: [part], requestID: take, cameraCount: 1)
+        ).last?.error
+        XCTAssertEqual(error?.message, "A long jump is finished by Server.")
+    }
+
+    /// The pit camera is marked for the pit, not with start and end lines.
+    func testAPitCameraNeedsNoCalibration() async throws {
+        var request = only(1, of: try twoCameras())
+        request.analysisKind = .longJump
+        request.cameras[0].calibration = nil
+        let events = await collect(await engine().analyzeCamera(request, into: directory))
+        XCTAssertEqual(events.last?.stage, .completed, "\(String(describing: events.last?.error))")
+    }
+
     // MARK: Helpers
 
     private func engine(

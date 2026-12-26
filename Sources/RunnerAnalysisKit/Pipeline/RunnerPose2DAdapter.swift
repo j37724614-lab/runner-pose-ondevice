@@ -117,7 +117,9 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
             let output = try await engine.analyze(
                 videoURL,
                 conditions: conditions,
-                regionOfInterest: Self.regionOfInterest(from: camera.calibration)
+                regionOfInterest: Self.regionOfInterest(from: camera.calibration),
+                // The pit camera has no lines, and the runway camera shows the landing past its own.
+                runnerSelection: request.analysisKind == .longJump ? .wholeTrack : .fromStartLine
             )
             if output.report.runReversed == true {
                 reversedCameraIndices.insert(camera.cameraIndex)

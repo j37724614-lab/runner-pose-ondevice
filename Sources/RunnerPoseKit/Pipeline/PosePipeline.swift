@@ -76,7 +76,14 @@ struct PosePipeline {
         var extrapolatedFrames = 0
         var skippedByGate = 0
         typealias Emission = (pose: RunnerPose, row: PerFrameRow)
-        var crossedStart = config.regionOfInterest == nil
+        // The runner's box on every frame, known before the first pose; nil: found while reading.
+        var followed: [Int: BBox]?
+        if config.runnerSelection == .wholeTrack {
+            let runner = try await wholeTrack(url: url, ranges: prescanResult.ranges, fps: videoInfo.nominalFPS)
+            for ms in runner.detectMs { timer.record(.detect, ms: ms) }
+            followed = runner.boxes
+        }
+        var crossedStart = config.regionOfInterest == nil || followed != nil
         var trackEnded = false
         var preRollBuffer: [Int] = []
         var startCandidateBuffer: [(projection: Double, frameIndex: Int)] = []
@@ -122,7 +129,7 @@ struct PosePipeline {
         /// then stop after releasing the first frame that reaches the end line.
         func consume(_ frameIndex: Int, projection: Double?) {
             guard !trackEnded else { return }
-            guard let region = config.regionOfInterest else {
+            guard followed == nil, let region = config.regionOfInterest else {
                 released.append(frameIndex)
                 return
             }
@@ -208,7 +215,10 @@ struct PosePipeline {
                 var box: BBox?
                 var extrapolated = false
 
-                if isDetectFrame {
+                if let followed {
+                    box = followed[frame.frameIndex]
+                    if box != nil { detectionFrames += 1 }
+                } else if isDetectFrame {
                     DebugLog.mark("Pipeline: frame \(frame.frameIndex) detect begin")
                     let dT0 = DispatchTime.now().uptimeNanoseconds
                     let dets = try await detector.detect(frame.pixelBuffer, frameSize: frameSize)
@@ -291,7 +301,7 @@ struct PosePipeline {
                 warpMs = StageTimer.elapsedMs(since: w0)
                 DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp end ms=\(Int(warpMs))")
 
-                timer.record(.detect, ms: detectMs)
+                if followed == nil { timer.record(.detect, ms: detectMs) }
                 timer.record(.warp, ms: warpMs)
 
                 // S4 + S5 — pose and decode on the pose worker; frames that finished come back here.
@@ -382,6 +392,38 @@ struct PosePipeline {
             runReversed: runReversed
         )
         return Output(report: report, perFrame: rows)
+    }
+
+    /// Detects and tracks everyone in `ranges`, then picks the runner (`RunnerTrackChoice`).
+    private func wholeTrack(
+        url: URL,
+        ranges: [PrescanFilter.FrameRange],
+        fps: Double
+    ) async throws -> (boxes: [Int: BBox], detectMs: [Double]) {
+        let personTracker = ByteTracker()
+        var tracks: RunnerTrackChoice.Tracks = [:]
+        var detectMs: [Double] = []
+        try await VideoFrameReader.forEachFrame(url: url, in: ranges) { frame in
+            try Task.checkCancellation()
+            let started = DispatchTime.now().uptimeNanoseconds
+            let detections = try await detector.detect(frame.pixelBuffer, frameSize: frame.frameSize)
+            detectMs.append(StageTimer.elapsedMs(since: started))
+            let people = personTracker.update(detections.filter { $0.confidence >= config.detectorConf })
+                .map { (id: $0.id, box: $0.box.truncatedToPixels) }
+                .filter { $0.box.height >= config.minBoxHeight }
+            if !people.isEmpty { tracks[frame.frameIndex] = people }
+        }
+        let choice = RunnerTrackChoice(
+            fps: fps,
+            frameCount: ranges.reduce(0) { $0 + $1.numFrames },
+            region: config.regionOfInterest
+        )
+        let boxes = choice.runnerBoxes(in: tracks)
+        DebugLog.mark(
+            "Pipeline: whole tracks of \(Set(tracks.values.joined().map(\.id)).count) people, "
+                + "the runner on \(boxes.count) frames"
+        )
+        return (boxes, detectMs)
     }
 
     // MARK: - small timing helpers

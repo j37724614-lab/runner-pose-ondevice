@@ -65,7 +65,8 @@ public actor RunnerPoseEngine {
     public nonisolated func poses(
         for video: URL,
         conditions: BenchReport.Conditions,
-        regionOfInterest: RunnerRegionOfInterest? = nil
+        regionOfInterest: RunnerRegionOfInterest? = nil,
+        runnerSelection: RunnerSelection = .fromStartLine
     ) -> AsyncThrowingStream<RunnerPose, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -73,7 +74,8 @@ public actor RunnerPoseEngine {
                     try await self.runToCompletion(
                         video: video,
                         conditions: conditions,
-                        regionOfInterest: regionOfInterest
+                        regionOfInterest: regionOfInterest,
+                        runnerSelection: runnerSelection
                     ) { pose in
                         continuation.yield(pose)
                     }
@@ -91,6 +93,7 @@ public actor RunnerPoseEngine {
         video: URL,
         conditions: BenchReport.Conditions,
         regionOfInterest: RunnerRegionOfInterest?,
+        runnerSelection: RunnerSelection,
         onPose: @Sendable (RunnerPose) -> Void
     ) async throws {
         var conditions = conditions
@@ -102,6 +105,7 @@ public actor RunnerPoseEngine {
 
         var runConfig = config
         runConfig.regionOfInterest = regionOfInterest
+        runConfig.runnerSelection = runnerSelection
         let pipeline = PosePipeline(
             config: runConfig, detector: detector, modelSpec: modelSpec, poseEstimator: poseEstimator,
             cropWarp: cropWarp, decoder: decoder
@@ -137,13 +141,15 @@ public actor RunnerPoseEngine {
     public func analyze(
         _ video: URL,
         conditions: BenchReport.Conditions,
-        regionOfInterest: RunnerRegionOfInterest? = nil
+        regionOfInterest: RunnerRegionOfInterest? = nil,
+        runnerSelection: RunnerSelection = .fromStartLine
     ) async throws -> (poses: [RunnerPose], report: BenchReport) {
         var poses: [RunnerPose] = []
         for try await p in self.poses(
             for: video,
             conditions: conditions,
-            regionOfInterest: regionOfInterest
+            regionOfInterest: regionOfInterest,
+            runnerSelection: runnerSelection
         ) { poses.append(p) }
         guard let report = lastReport else { throw RunnerPoseError.cancelled }
         return (poses, report)
