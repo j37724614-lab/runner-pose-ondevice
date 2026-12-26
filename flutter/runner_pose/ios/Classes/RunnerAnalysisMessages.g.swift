@@ -387,6 +387,13 @@ class RunnerAnalysisHostApiCodec: FlutterStandardMessageCodec {
 /// Generated protocol from Pigeon that represents a handler of messages from Flutter.
 protocol RunnerAnalysisHostApi {
   func startAnalysis(request: RunnerAnalysisRequestMessage, completion: @escaping (Result<Void, Error>) -> Void)
+  /// The part of a take that needs only this phone's video (`videos` has one
+  /// entry, with its index in the take). The completed event's bundlePath is a
+  /// file for the phone that combines the take.
+  func startCameraAnalysis(request: RunnerAnalysisRequestMessage, completion: @escaping (Result<Void, Error>) -> Void)
+  /// The rest of the analysis, on every camera's file of take [requestId]. The
+  /// completed event's bundlePath is a result bundle, as from startAnalysis.
+  func startCombining(requestId: String, partPaths: [String?], cameraCount: Int64, completion: @escaping (Result<Void, Error>) -> Void)
   func cancelAnalysis(completion: @escaping (Result<Void, Error>) -> Void)
   func dispose(completion: @escaping (Result<Void, Error>) -> Void)
   /// JPEG of the first frame with the video's rotation applied — the frame
@@ -417,6 +424,47 @@ class RunnerAnalysisHostApiSetup {
       }
     } else {
       startAnalysisChannel.setMessageHandler(nil)
+    }
+    /// The part of a take that needs only this phone's video (`videos` has one
+    /// entry, with its index in the take). The completed event's bundlePath is a
+    /// file for the phone that combines the take.
+    let startCameraAnalysisChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.startCameraAnalysis\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startCameraAnalysisChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let requestArg = args[0] as! RunnerAnalysisRequestMessage
+        api.startCameraAnalysis(request: requestArg) { result in
+          switch result {
+          case .success:
+            reply(wrapResult(nil))
+          case .failure(let error):
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      startCameraAnalysisChannel.setMessageHandler(nil)
+    }
+    /// The rest of the analysis, on every camera's file of take [requestId]. The
+    /// completed event's bundlePath is a result bundle, as from startAnalysis.
+    let startCombiningChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.startCombining\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startCombiningChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let requestIdArg = args[0] as! String
+        let partPathsArg = args[1] as! [String?]
+        let cameraCountArg = args[2] is Int64 ? args[2] as! Int64 : Int64(args[2] as! Int32)
+        api.startCombining(requestId: requestIdArg, partPaths: partPathsArg, cameraCount: cameraCountArg) { result in
+          switch result {
+          case .success:
+            reply(wrapResult(nil))
+          case .failure(let error):
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      startCombiningChannel.setMessageHandler(nil)
     }
     let cancelAnalysisChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.cancelAnalysis\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
