@@ -97,7 +97,7 @@ public struct Config: Sendable {
     public var regionOfInterest: RunnerRegionOfInterest?
 
     // ---- concurrency / memory ----
-    /// Frames between cropped and posed: the frame loop reads, detects and crops ahead while
+    /// Frames between released by the start/end gate and posed: the frame loop reads, detects and crops ahead while
     /// the pose worker runs the model (規劃書 §04 管線並行). 1 is the sequential baseline (every
     /// pose before the next frame); outputs are the same at any depth. Each extra frame holds one
     /// model-sized crop. Stays 1 until the pipelined depth is measured on the iPad; LocalFixedRun
