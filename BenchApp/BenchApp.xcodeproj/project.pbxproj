@@ -14,6 +14,8 @@
 		A1950D1F9B176CDE0A04955A /* BenchAppApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29CAC2A06A90DA1460C6CC92 /* BenchAppApp.swift */; };
 		B79CD348306E43F4003B2401 /* RunnerPoseKit in Frameworks */ = {isa = PBXBuildFile; productRef = B79CD347306E43F4003B2401 /* RunnerPoseKit */; };
 		C0D3A1023100000000000001 /* RunnerAnalysisKit in Frameworks */ = {isa = PBXBuildFile; productRef = C0D3A1013100000000000001 /* RunnerAnalysisKit */; };
+		5C0E7A1130F0000000000001 /* SpeedCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E7A1130F0000000000002 /* SpeedCheck.swift */; };
+		5C0E7A1130F0000000000003 /* SpeedCheckSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E7A1130F0000000000004 /* SpeedCheckSection.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -24,6 +26,8 @@
 		EABE27ABCA81DD7CCB23DAF6 /* BenchRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchRunner.swift; sourceTree = "<group>"; };
 		EDCCAA7F5679662DC2B036AC /* ResultsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResultsView.swift; sourceTree = "<group>"; };
 		EEAF67A3356AB4A1B28044F5 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		5C0E7A1130F0000000000002 /* SpeedCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedCheck.swift; sourceTree = "<group>"; };
+		5C0E7A1130F0000000000004 /* SpeedCheckSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedCheckSection.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -64,6 +68,8 @@
 				C64AD7634DD8AF2DF3502D7C /* Info.plist */,
 				EDCCAA7F5679662DC2B036AC /* ResultsView.swift */,
 				8D688E85E298D45EA218DFF1 /* SkeletonOverlayView.swift */,
+				5C0E7A1130F0000000000002 /* SpeedCheck.swift */,
+				5C0E7A1130F0000000000004 /* SpeedCheckSection.swift */,
 			);
 			path = BenchApp;
 			sourceTree = "<group>";
@@ -132,6 +138,8 @@
 				6E8222AC9B50575DE06E10BB /* ContentView.swift in Sources */,
 				281A3D08DA9FFED624B7568C /* ResultsView.swift in Sources */,
 				6847F4E32E3298801969DFF1 /* SkeletonOverlayView.swift in Sources */,
+				5C0E7A1130F0000000000001 /* SpeedCheck.swift in Sources */,
+				5C0E7A1130F0000000000003 /* SpeedCheckSection.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

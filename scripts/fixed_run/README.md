@@ -15,7 +15,7 @@ The video is not in the repo. Copy it from the server:
 
 ```sh
 mkdir -p ~/fixed_run
-scp -P 9227 jeter@140.116.177.158:/home/jeter/running-analysis-backend/data/run_sessions/730ef2c5-44af-45a1-a8b5-e3451aed50d1/37d03be0-9d07-4ebb-8620-b3430e75a21f/cam1.mp4 ~/fixed_run/cam1.mp4
+scp -P 9227 jeter@140.116.177.158:/home/jeter/running-analysis-backend/data/run_sessions/a294e593-9e2f-4ce5-b768-1217eb31fd58/37d03be0-9d07-4ebb-8620-b3430e75a21f/cam1.mp4 ~/fixed_run/cam1.mp4
 ```
 
 The models must be where the app build finds them: `rtmpose_l_halpe26_mixb.mlpackage` and the
@@ -37,3 +37,15 @@ bundle, `run.log` and `compare.log`; the server keeps its copy in `~/fixed_runs/
 On 2026-12-22 the Mac's 2D (Mac mini, Neural Engine) was identical to iPad (3)'s on all 78 frames
 with joints, so the accuracy numbers stand for the iPad's. The stage times do not: time on the
 iPad.
+
+## Speed check on the iPad
+
+```sh
+scripts/fixed_run/ipad_speed_check.sh
+```
+
+Started on the Mac the iPad is connected to: it installs BenchApp, puts the video and
+`cases/993af419_ipad.json` on the iPad and starts the check there. BenchApp runs the 2D stage ten
+times, in turns with `maxInFlight` 1 and 3, and compares every run's 2D with what iPad (3) gave on
+2026-12-22. The summary is printed and kept in `~/fixed_run/ipad_checks/`; 開始速度檢查 in the app
+repeats it without the Mac.

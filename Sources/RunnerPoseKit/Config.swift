@@ -97,12 +97,12 @@ public struct Config: Sendable {
     public var regionOfInterest: RunnerRegionOfInterest?
 
     // ---- concurrency / memory ----
-    /// Frames between released by the start/end gate and posed: the frame loop reads, detects and crops ahead while
-    /// the pose worker runs the model (規劃書 §04 管線並行). 1 is the sequential baseline (every
-    /// pose before the next frame); outputs are the same at any depth. Each extra frame holds one
-    /// model-sized crop. Stays 1 until the pipelined depth is measured on the iPad; LocalFixedRun
-    /// and BenchApp set it per run.
-    public var maxInFlight: Int = 1
+    /// Frames between released by the start/end gate and posed: the frame loop reads, detects and
+    /// crops ahead while the pose worker runs the model (規劃書 §04 管線並行). 1 is the sequential
+    /// baseline (every pose before the next frame); outputs are the same at any depth. Each extra
+    /// frame holds one model-sized crop. On iPad (3) the 2D stage took 1.69 s at 3 and 2.44 s at 1
+    /// (2026-12-27, scripts/fixed_run/ipad_speed_check.sh).
+    public var maxInFlight: Int = 3
 
     // ---- thermal ----
     /// Under `.serious` thermal state, stretch `detectorCadence` and drop processing rate.

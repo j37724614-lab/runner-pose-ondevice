@@ -48,6 +48,16 @@ public actor RunnerPoseEngine {
         self.decoder = decoder
     }
 
+    /// Change how many frames the next runs keep in flight; the loaded models stay.
+    public func setMaxInFlight(_ depth: Int) {
+        config.maxInFlight = depth
+    }
+
+    /// Size in pixels of `video`'s decoded frames, the space poses and lines are in.
+    public static func frameSize(of video: URL) async throws -> CGSize {
+        try await VideoFrameReader.info(for: video).frameSize
+    }
+
     /// Load weights and JIT the graphs so the first real frame is not an outlier.
     public func warmUp() async {
         config.progressHandler?(.init(stage: .warmingUp, message: "Warming up detector"))
