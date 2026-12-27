@@ -1,4 +1,3 @@
-import Accelerate
 import CoreVideo
 import Foundation
 
@@ -10,7 +9,6 @@ public enum RunnerPoseError: Error, CustomStringConvertible {
     case noVideoTrack(URL)
     case videoExportFailed(String)
     case cropWarpSetup(CVReturn)
-    case warpFailed(vImage_Error)
     case heatmapShapeMismatch(got: [Int], expected: [Int])
     case cancelled
 
@@ -30,8 +28,6 @@ public enum RunnerPoseError: Error, CustomStringConvertible {
             return "Video export failed: \(message)"
         case .cropWarpSetup(let s):
             return "CVPixelBufferPool / buffer setup failed (CVReturn \(s))."
-        case .warpFailed(let e):
-            return "vImage affine warp failed (\(e))."
         case .heatmapShapeMismatch(let got, let expected):
             return "HRNet output shape \(got), expected \(expected)."
         case .cancelled:

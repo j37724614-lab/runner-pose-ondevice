@@ -1,20 +1,17 @@
-import Accelerate
 import CoreGraphics
-import CoreImage
 import CoreVideo
+import Foundation
 import simd
 
 /// S3 — turn a full frame and bbox into an IOSurface-backed BGRA crop sized for
 /// the selected pose model. Core ML handles image channel order and normalization.
 ///
 /// Geometry: `Geometry.boxToCenterScale` + `Geometry.affineTransform(...inverse:false)`,
-/// then a bilinear affine warp (== `cv2.warpAffine(..., INTER_LINEAR)` in the pipeline's
-/// `PreProcess`).
+/// then `BilinearWarp` (== `cv2.warpAffine(..., INTER_LINEAR)`, as Server crops).
 struct CropWarp {
     let width: Int
     let height: Int
     let padding: Double
-    let highQualityResampling: Bool
 
     /// Pool of model-sized BGRA buffers, reused frame-to-frame (規劃書 §04 影格路徑).
     private let pool: CVPixelBufferPool
@@ -30,7 +27,6 @@ struct CropWarp {
         width = spec.input.width
         height = spec.input.height
         padding = spec.output.kind == .simcc ? spec.input.bboxPadding ?? 1.25 : config.poseCropSafetyScale
-        highQualityResampling = spec.output.kind == .heatmap
         var pool: CVPixelBufferPool?
         let attrs: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -74,83 +70,29 @@ struct CropWarp {
         let s = CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
         guard s == kCVReturnSuccess, let out else { throw RunnerPoseError.cropWarpSetup(s) }
 
-        try Self.warpBGRA(src: frame, dst: out, forward: forward, highQualityResampling: highQualityResampling)
+        Self.warpBGRA(src: frame, dst: out, forward: forward)
         return (out, WarpInfo(center: center, scale: scale, forward: forward))
     }
 
-    /// Bilinear affine warp, BGRA8888.
-    ///
-    /// TODO(mac): verify the transform *direction*. `cv2.warpAffine` takes the src→dst
-    /// matrix and samples the inverse; `vImageAffineWarp_ARGB8888` takes a
-    /// `vImage_AffineTransform` that also maps src→dst (it inverts internally). So
-    /// `forward.cg` should be correct as-is, but confirm on a checkerboard fixture in
-    /// `DarkPoseParityTests`. `kvImageBackgroundColorFill` = black, matching cv2's
-    /// default 0 border.
-    static func warpBGRA(
-        src: CVPixelBuffer, dst: CVPixelBuffer, forward: Geometry.Affine, highQualityResampling: Bool = true
-    ) throws {
+    /// `forward` never rotates (`Geometry.affineTransform`), so each axis has its own scale and offset.
+    private static func warpBGRA(src: CVPixelBuffer, dst: CVPixelBuffer, forward: Geometry.Affine) {
         CVPixelBufferLockBaseAddress(src, .readOnly)
         CVPixelBufferLockBaseAddress(dst, [])
         defer {
             CVPixelBufferUnlockBaseAddress(src, .readOnly)
             CVPixelBufferUnlockBaseAddress(dst, [])
         }
-
-        var srcBuf = vImage_Buffer(
-            data: CVPixelBufferGetBaseAddress(src),
-            height: vImagePixelCount(CVPixelBufferGetHeight(src)),
-            width: vImagePixelCount(CVPixelBufferGetWidth(src)),
-            rowBytes: CVPixelBufferGetBytesPerRow(src)
-        )
-        var dstBuf = vImage_Buffer(
-            data: CVPixelBufferGetBaseAddress(dst),
-            height: vImagePixelCount(CVPixelBufferGetHeight(dst)),
-            width: vImagePixelCount(CVPixelBufferGetWidth(dst)),
-            rowBytes: CVPixelBufferGetBytesPerRow(dst)
-        )
-
-        let sourceHeight = Double(CVPixelBufferGetHeight(src))
-        let destinationHeight = Double(CVPixelBufferGetHeight(dst))
-        var xform = forward.vImageTransform(
-            sourceHeight: sourceHeight,
-            destinationHeight: destinationHeight
-        )
-        var bg: Pixel_8888 = (0, 0, 0, 255)
-        let err = withUnsafePointer(to: &bg) { bgPtr in
-            vImageAffineWarp_ARGB8888(
-                &srcBuf, &dstBuf, nil, &xform, bgPtr,
-                vImage_Flags(kvImageBackgroundColorFill | (highQualityResampling ? kvImageHighQualityResampling : 0))
-            )
-        }
-        guard err == kvImageNoError else { throw RunnerPoseError.warpFailed(err) }
-    }
-}
-
-private extension Geometry.Affine {
-    /// `Geometry.Affine` is in OpenCV/top-left coordinates. vImage affine warps use
-    /// bottom-left coordinates, so convert the same source -> destination mapping
-    /// before passing it to `vImageAffineWarp_ARGB8888`.
-    func vImageTransform(sourceHeight: Double, destinationHeight: Double) -> vImage_AffineTransform {
-        let topLeftA = a
-        let topLeftB = b
-        let topLeftC = c
-        let topLeftD = d
-
-        let bottomLeftA = topLeftA
-        let bottomLeftB = -topLeftB
-        let bottomLeftTX = tx + topLeftB * sourceHeight
-
-        let bottomLeftC = -topLeftC
-        let bottomLeftD = topLeftD
-        let bottomLeftTY = destinationHeight - topLeftD * sourceHeight - ty
-
-        return vImage_AffineTransform(
-            a: Float(bottomLeftA),
-            b: Float(bottomLeftC),
-            c: Float(bottomLeftB),
-            d: Float(bottomLeftD),
-            tx: Float(bottomLeftTX),
-            ty: Float(bottomLeftTY)
+        BilinearWarp.warpBGRA(
+            source: CVPixelBufferGetBaseAddress(src)!.assumingMemoryBound(to: UInt8.self),
+            sourceWidth: CVPixelBufferGetWidth(src),
+            sourceHeight: CVPixelBufferGetHeight(src),
+            sourceRowBytes: CVPixelBufferGetBytesPerRow(src),
+            crop: CVPixelBufferGetBaseAddress(dst)!.assumingMemoryBound(to: UInt8.self),
+            cropWidth: CVPixelBufferGetWidth(dst),
+            cropHeight: CVPixelBufferGetHeight(dst),
+            cropRowBytes: CVPixelBufferGetBytesPerRow(dst),
+            scale: (forward.a, forward.d),
+            offset: (forward.tx, forward.ty)
         )
     }
 }

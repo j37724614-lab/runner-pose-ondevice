@@ -3,7 +3,7 @@
 | 階段 | 所有權與重用方式 |
 |---|---|
 | 影片解碼 | `VideoFrameReader.forEachFrame` 以 `AVAssetReaderTrackOutput` 讀取 BGRA `CVPixelBuffer`，並設 `alwaysCopiesSampleData = false`。每幀下游處理完成後才讀下一幀。Range cursor 根據 source frame index 篩選，reader 仍循序解碼整條 track。 |
-| 偵測與裁切 | S0／S2 共用 detector。 `CropWarp` 透過 `CVPixelBufferPool` 重用 288×384 BGRA crop，並用 vImage 執行仿射變換。起跑前 `StartEndGate` 最多保留 7 張 crop（約 3 MB），確定會輸出的影格才送進姿勢模型。 |
+| 偵測與裁切 | S0／S2 共用 detector。 `CropWarp` 透過 `CVPixelBufferPool` 重用 288×384 BGRA crop，並用 `BilinearWarp` 執行仿射變換。起跑前 `StartEndGate` 最多保留 7 張 crop（約 3 MB），確定會輸出的影格才送進姿勢模型。 |
 | HRNet | `HRNetRunner` 重用 Float32 `[1, 23, 96, 72]` heatmap，約 621 KiB。 `outputBackings` 會在下一次推論覆寫，所以每次先完成解碼。未提交的 fast decode 改動以 strides 直接讀取 backing，省去每幀約 1.21 MiB 的 Double plane 暫存。 |
 | 2D／3D 模型 | 同次 2D 分析共用 YOLO 和 HRNet，各相機按順序處理。Flutter Local 的 MotionAGFormer predictor 在 `pose3d` 才建立，並在該階段結束後釋放。 |
 | 結果 | 未提交的 `PosePipeline` 改動會即時送出 poses 並保留計數和 per-frame rows。 `RunnerPoseEngine.analyze`、BenchApp 與 Local bundle adapter 仍會收集各自需要的姿態、幀資料或診斷。影片長度會影響 metadata 用量。 |

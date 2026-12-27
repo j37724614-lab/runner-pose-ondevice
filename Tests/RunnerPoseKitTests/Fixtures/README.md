@@ -1,6 +1,6 @@
 # RunnerPoseKit test fixtures
 
-The SimCC fixture is tracked under `simcc/`. Generate real HRNet fixtures on a machine with a working `runner-analysis-pipeline` and its PyTorch/HRNet environment.
+The SimCC fixture is tracked under `simcc/`, Server's crop of random pixels under `bilinear_crop/` (`scripts/parity/dump_bilinear_crop_fixture.py`). Generate real HRNet fixtures on a machine with a working `runner-analysis-pipeline` and its PyTorch/HRNet environment.
 
 ```bash
 cd runner-pose-ondevice

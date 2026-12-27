@@ -129,7 +129,7 @@ boxToCenterScale(box, inputWidth=288, inputHeight=384)
 affineTransform(center, scale, outputSize=288×384)
     → 前向仿射矩陣
 
-vImageAffineWarp_ARGB8888(src, dst, forward)
+BilinearWarp.warpBGRA(src, dst, forward)   ← 和 Server 的 cv2.warpAffine(INTER_LINEAR) 逐位元相同
     → 288×384 BGRA pixel buffer
 ```
 
