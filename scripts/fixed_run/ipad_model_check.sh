@@ -5,7 +5,8 @@
 #
 #   scripts/fixed_run/ipad_model_check.sh
 #
-# BenchApp runs the speed check's fixed video with Mix B, MobileOne-S2 and MobileOne-S4 (same
+# BenchApp first times each pose model alone (constant input, no detector, in the app's compute units
+# and with every device allowed), then runs the speed check's fixed video with Mix B, MobileOne-S2 and MobileOne-S4 (same
 # detector and settings, three timed runs each, order rotated) and writes a summary: each model's
 # 2D time and per-frame pose time, and how far the students' lower-body joints are from Mix B's.
 # The summary and every model's 2D (JSON) are kept in ~/fixed_run/ipad_checks/.

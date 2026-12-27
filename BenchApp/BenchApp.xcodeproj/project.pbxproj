@@ -18,6 +18,7 @@
 		5C0E7A1130F0000000000003 /* SpeedCheckSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E7A1130F0000000000004 /* SpeedCheckSection.swift */; };
 		5C0E7A1130F0000000000005 /* ModelCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E7A1130F0000000000006 /* ModelCheck.swift */; };
 		5C0E7A1130F0000000000007 /* ModelCheckSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E7A1130F0000000000008 /* ModelCheckSection.swift */; };
+		5C0E7A1130F0000000000009 /* PoseModelTiming.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E7A1130F000000000000A /* PoseModelTiming.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -32,6 +33,7 @@
 		5C0E7A1130F0000000000004 /* SpeedCheckSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedCheckSection.swift; sourceTree = "<group>"; };
 		5C0E7A1130F0000000000006 /* ModelCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelCheck.swift; sourceTree = "<group>"; };
 		5C0E7A1130F0000000000008 /* ModelCheckSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelCheckSection.swift; sourceTree = "<group>"; };
+		5C0E7A1130F000000000000A /* PoseModelTiming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoseModelTiming.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -76,6 +78,7 @@
 				5C0E7A1130F0000000000004 /* SpeedCheckSection.swift */,
 				5C0E7A1130F0000000000006 /* ModelCheck.swift */,
 				5C0E7A1130F0000000000008 /* ModelCheckSection.swift */,
+				5C0E7A1130F000000000000A /* PoseModelTiming.swift */,
 			);
 			path = BenchApp;
 			sourceTree = "<group>";
@@ -148,6 +151,7 @@
 				5C0E7A1130F0000000000003 /* SpeedCheckSection.swift in Sources */,
 				5C0E7A1130F0000000000005 /* ModelCheck.swift in Sources */,
 				5C0E7A1130F0000000000007 /* ModelCheckSection.swift in Sources */,
+				5C0E7A1130F0000000000009 /* PoseModelTiming.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

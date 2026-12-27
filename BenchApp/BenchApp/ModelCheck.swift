@@ -1,3 +1,4 @@
+import CoreML
 import Foundation
 import RunnerPoseKit
 
@@ -17,6 +18,8 @@ struct ModelCheck {
     /// Where the video and the case are, and where results go.
     var folder: URL
     var rounds = 3
+    /// Predictions per model and pass in the standalone timing.
+    var standaloneRuns = 200
 
     var isReady: Bool { SpeedCheck(folder: folder).isReady }
 
@@ -39,8 +42,22 @@ struct ModelCheck {
             RunnerRegionPoint(x: $0[0] * size.width, y: $0[1] * size.height)
         })
 
+        // Each pose model alone first, while nothing else holds the Neural Engine: in the app's
+        // compute units and with every device allowed, in two passes in opposite order.
+        let ids = [Self.baseline] + Self.candidates
+        var alone: [PoseModelTiming.Result] = []
+        for units in [Config().computeUnits, .all] {
+            for (pass, order) in [ids, Array(ids.reversed())].enumerated() {
+                for id in order {
+                    try Task.checkCancellation()
+                    progress("單獨測速（\(PoseModelTiming.unitsName(units))，第 \(pass + 1) 遍）：\(id)")
+                    alone.append(try await PoseModelTiming.measure(id: id, units: units, runs: standaloneRuns))
+                }
+            }
+        }
+
         var models: [Model] = []
-        for id in [Self.baseline] + Self.candidates {
+        for id in ids {
             progress("載入 \(id)")
             var config = Config()
             config.poseModelID = id
@@ -75,7 +92,28 @@ struct ModelCheck {
         }
 
         try writePoses(of: models, to: folder.appendingPathComponent("\(resultStem)_2d.json"))
-        return summary(of: models, fixed: fixed)
+        return summary(of: models, fixed: fixed) + "\n\n" + Self.standaloneSummary(alone, runs: standaloneRuns)
+    }
+
+    /// Per compute-unit setting and model: the slower pass's median and p90 (the passes run in
+    /// opposite order, so the slower one is the fairer), the first load, and the device plan.
+    private static func standaloneSummary(_ results: [PoseModelTiming.Result], runs: Int) -> String {
+        var lines = ["姿勢模型單獨跑（不跑找人、固定輸入，每遍暖機 20 次後量 \(runs) 次，兩遍順序相反，取較慢的一遍）"]
+        var unitsSeen: [String] = []
+        for r in results where !unitsSeen.contains(r.units) { unitsSeen.append(r.units) }
+        var idsSeen: [String] = []
+        for r in results where !idsSeen.contains(r.id) { idsSeen.append(r.id) }
+        for units in unitsSeen {
+            lines.append("\(units)：")
+            for id in idsSeen {
+                let mine = results.filter { $0.units == units && $0.id == id }
+                guard let slower = mine.max(by: { $0.medianMs < $1.medianMs }), let first = mine.first else { continue }
+                lines.append(String(format: "    %@：中位數 %.2f 毫秒，最慢 10%% %.2f 毫秒，載入 %.2f 秒",
+                                    id, slower.medianMs, slower.p90Ms, first.loadSeconds))
+                if let plan = first.plan { lines.append("      運算分配：\(plan)") }
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - Comparing 2D
