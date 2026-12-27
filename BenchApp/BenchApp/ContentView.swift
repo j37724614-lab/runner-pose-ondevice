@@ -13,6 +13,7 @@ struct ContentView: View {
         NavigationStack {
             Form {
                 SpeedCheckSection()
+                ModelCheckSection()
                 videoSection
                 knobsSection
                 diagnosticsSection
