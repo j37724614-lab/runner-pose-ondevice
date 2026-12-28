@@ -8,7 +8,7 @@
 # once on the Mac before `swift build` / opening BenchApp, or on Linux to refresh
 # the ./models staging copy.
 #
-#   scripts/fetch_models.sh                 # stage Mix B, MotionAGFormer and YOLO26l
+#   scripts/fetch_models.sh                 # stage the 2D pose models, MotionAGFormer and YOLO26l
 #   scripts/fetch_models.sh --no-stage      # only populate ./models/
 #   scripts/fetch_models.sh --scales l x    # explicitly stage these YOLO scales
 #
@@ -46,7 +46,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-stage) STAGE=0; shift ;;
     --scales) shift; YOLO_SCALES=(); while [[ $# -gt 0 && "$1" != --* ]]; do YOLO_SCALES+=("$1"); shift; done ;;
-    # Older instructions pass --pose-model mixb; Mix B is the only 2D model now.
+    # Older instructions pass --pose-model mixb; the app's 2D models are always all staged.
     --pose-model)
       if [[ "${2:-}" != mixb ]]; then
         echo "invalid pose model: ${2:-} (only mixb is supported; HRNet was removed)" >&2; exit 2
@@ -77,13 +77,16 @@ package_sha256() {
 
 mkdir -p "$MODELS_DIR/coreml" "$MODELS_DIR/yolo"
 
-# ---- RTMPose-L Halpe26 Mix B (PoseModels/rtmpose_l_halpe26_mixb.json) -----
-MIXB_DST="$MODELS_DIR/coreml/rtmpose_l_halpe26_mixb.mlpackage"
-if [[ ! -f "$MIXB_DST/Manifest.json" || ! -f "$MIXB_DST/Data/com.apple.CoreML/weights/weight.bin" ]]; then
-  warn "Mix B package missing or incomplete: $MIXB_DST"
-  warn "Convert the Server checkpoint first (scripts/pose_models/README.md)."
-  exit 1
-fi
+# ---- 2D pose models (PoseModels/<id>.json): MobileOne-S4 for running, Mix B for long jump --
+POSE_MODELS=(rtmpose_mobileone_s4_halpe26_r6 rtmpose_l_halpe26_mixb)
+for id in "${POSE_MODELS[@]}"; do
+  src="$MODELS_DIR/coreml/$id.mlpackage"
+  if [[ ! -f "$src/Manifest.json" || ! -f "$src/Data/com.apple.CoreML/weights/weight.bin" ]]; then
+    warn "2D pose model missing or incomplete: $src"
+    warn "Convert its checkpoint first (scripts/pose_models/README.md)."
+    exit 1
+  fi
+done
 
 # ---- MotionAGFormer small/AP3D, fixed 81-frame Core ML package ------------
 MOTIONAGFORMER_DST="$MODELS_DIR/coreml/MotionAGFormerSmall81.mlpackage"
@@ -158,8 +161,10 @@ if [[ "$STAGE" -eq 1 ]]; then
   # tens of MiB to the app even when Config selects YOLO26l.
   find "$RES_DIR" -maxdepth 1 -type d -name 'yolo26*.mlpackage' -exec rm -rf {} +
   rm -rf "$RES_DIR/HRNetRunnerWholeBody23.mlpackage"
-  rm -rf "$RES_DIR/rtmpose_l_halpe26_mixb.mlpackage"
-  cp -R "$MIXB_DST" "$RES_DIR/"
+  for id in "${POSE_MODELS[@]}"; do
+    rm -rf "$RES_DIR/$id.mlpackage"
+    cp -R "$MODELS_DIR/coreml/$id.mlpackage" "$RES_DIR/"
+  done
   for s in "${YOLO_SCALES[@]}"; do
     src="$MODELS_DIR/yolo/yolo26${s}.mlpackage"
     [[ -d "$src" ]] && cp -R "$src" "$RES_DIR/"

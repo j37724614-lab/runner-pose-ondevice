@@ -18,6 +18,23 @@ final class RunnerPose2DAdapterTests: XCTestCase {
         XCTAssertNotEqual(RunnerPose2DAdapter.modelKey(base), RunnerPose2DAdapter.modelKey(otherThreshold))
     }
 
+    func testRunningUsesMobileOneOnEverySecondFrameAndLongJumpKeepsServersModel() throws {
+        let running = RunnerPose2DAdapter.appConfig(for: .running)
+        XCTAssertEqual(running.poseModelID, PoseModelCatalog.runningModelID)
+        XCTAssertEqual(running.detectorCadence, 2)
+
+        let longJump = RunnerPose2DAdapter.appConfig(for: .longJump)
+        XCTAssertEqual(longJump.poseModelID, PoseModelCatalog.serverModelID)
+        XCTAssertEqual(longJump.detectorCadence, 1)
+
+        // Both need Server's leg fix: without it swapped legs reach 3D and gait.
+        for config in [running, longJump] {
+            let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
+            XCTAssertTrue(spec.legIdentityKalmanEnabled, spec.id)
+            XCTAssertFalse(spec.legIdentityDPEnabled, spec.id)
+        }
+    }
+
     func testBuildsRunnerRegionFromCalibrationAnchorLines() throws {
         let calibration = AnalysisCalibration(
             startLine: [AnalysisPoint(x: 100, y: 200), AnalysisPoint(x: 80, y: 400)],

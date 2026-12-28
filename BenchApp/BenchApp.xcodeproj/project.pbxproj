@@ -16,6 +16,8 @@
 		C0D3A1023100000000000001 /* RunnerAnalysisKit in Frameworks */ = {isa = PBXBuildFile; productRef = C0D3A1013100000000000001 /* RunnerAnalysisKit */; };
 		5C0E7A1130F0000000000001 /* SpeedCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E7A1130F0000000000002 /* SpeedCheck.swift */; };
 		5C0E7A1130F0000000000003 /* SpeedCheckSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E7A1130F0000000000004 /* SpeedCheckSection.swift */; };
+		5C0E7A1130F0000000000005 /* ModelCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E7A1130F0000000000006 /* ModelCheck.swift */; };
+		5C0E7A1130F0000000000007 /* ModelCheckSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E7A1130F0000000000008 /* ModelCheckSection.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +30,8 @@
 		EEAF67A3356AB4A1B28044F5 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		5C0E7A1130F0000000000002 /* SpeedCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedCheck.swift; sourceTree = "<group>"; };
 		5C0E7A1130F0000000000004 /* SpeedCheckSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedCheckSection.swift; sourceTree = "<group>"; };
+		5C0E7A1130F0000000000006 /* ModelCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelCheck.swift; sourceTree = "<group>"; };
+		5C0E7A1130F0000000000008 /* ModelCheckSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelCheckSection.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -70,6 +74,8 @@
 				8D688E85E298D45EA218DFF1 /* SkeletonOverlayView.swift */,
 				5C0E7A1130F0000000000002 /* SpeedCheck.swift */,
 				5C0E7A1130F0000000000004 /* SpeedCheckSection.swift */,
+				5C0E7A1130F0000000000006 /* ModelCheck.swift */,
+				5C0E7A1130F0000000000008 /* ModelCheckSection.swift */,
 			);
 			path = BenchApp;
 			sourceTree = "<group>";
@@ -140,6 +146,8 @@
 				6847F4E32E3298801969DFF1 /* SkeletonOverlayView.swift in Sources */,
 				5C0E7A1130F0000000000001 /* SpeedCheck.swift in Sources */,
 				5C0E7A1130F0000000000003 /* SpeedCheckSection.swift in Sources */,
+				5C0E7A1130F0000000000005 /* ModelCheck.swift in Sources */,
+				5C0E7A1130F0000000000007 /* ModelCheckSection.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

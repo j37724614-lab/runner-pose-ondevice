@@ -1,6 +1,6 @@
 # Runner Pose On-Device Pipeline — Data Flow
 
-> 本頁 S3–S5 的 HRNet 圖例保留作基準。含 Mix B 的 Local 建置會用 288×384 RGB、SimCC 解碼及 Halpe26 → WholeBody23 映射。模型比較與實機驗收方式見 [Mix B 指南](../scripts/pose_models/README.md#正式伺服器-mix-b)。
+> 本頁 S3–S5 的 HRNet 圖例保留作基準。App 的跑步分析用 MobileOne-S4、每 2 幀找人，跳遠用 Mix B、每幀找人（`RunnerPose2DAdapter.appConfig`）；兩個模型都是 288×384 RGB、SimCC 解碼及 Halpe26 → WholeBody23 映射。模型比較與實機驗收方式見 [Mix B 指南](../scripts/pose_models/README.md#正式伺服器-mix-b)。
 
 ## 概覽
 
@@ -89,12 +89,16 @@ struct DecodedFrame {
 
 **cadence 機制（`PosePipeline.swift`）：**
 ```swift
-let isDetectFrame = frame.frameIndex % config.detectorCadence == 0
-    || tracker.coastedFrames >= config.trackerStalenessLimit
+let detectionGap = max(1, min(config.detectorCadence, config.trackerStalenessLimit))
+if gate.hasStarted, tracker.isLocked, let last = tracker.lastFrame,
+   frame.frameIndex - last < detectionGap { /* 先留著，等下一次偵測 */ }
 ```
 
 - `detectorCadence = 1`（預設）→ 每幀都跑 YOLO，無 gap
-- `detectorCadence > 1` → 非偵測幀用 `BBoxTracker` 線性外插
+- `detectorCadence > 1` → 起跑確認後，且同一位跑者連續偵測到 5 次，才隔幀偵測；漏掉或換人就回到每幀偵測，再重新累計。
+- 沒偵測的幀先保留（最多 `detectorCadence - 1` 張原始影格），下一次偵測到同一位跑者時，bbox 取前後兩次的內插（`BBoxTracker`），`bboxExtrapolated` 為 `true`。
+- 下一次沒偵測到同一位跑者，或影片結束時，追蹤器退回保留前的狀態，把保留的幀補偵測一次，等同每幀偵測。
+- 骨架模型每幀都跑。
 
 **`pickRunner` 篩選條件（兩者皆需滿足）：**
 1. `confidence >= detectorConf`（0.45）
@@ -129,7 +133,7 @@ boxToCenterScale(box, inputWidth=288, inputHeight=384)
 affineTransform(center, scale, outputSize=288×384)
     → 前向仿射矩陣
 
-vImageAffineWarp_ARGB8888(src, dst, forward)
+BilinearWarp.warpBGRA(src, dst, forward)   ← 和 Server 的 cv2.warpAffine(INTER_LINEAR) 逐位元相同
     → 288×384 BGRA pixel buffer
 ```
 
@@ -205,6 +209,13 @@ Flutter iOS Local 有模型時會在 2D 後載入 MotionAGFormer small/81（`mot
 `GroundPointStabilizer` 在校正投影前檢查五幀 bbox 視窗。單幀中心／底部跳動且伴隨異常縮放時，
 以相鄰有效點插值，將量測 confidence 降為 `0.25`；正常單調移動不變。修正後才執行既有的
 pixel/homography 距離、3.5 Hz 雙向 Butterworth 與 Kalman。Server 的 bbox-map 速度路徑使用同一規則。
+
+## 腳部跳點修正
+
+`FootJumpRepair` 在左右腳校正（`LegIdentityKalman`）之後、3D／速度／步態之前執行。只用在 Local 的跑步分析，Server 沒有，跳遠還沒驗證。
+2D 模型的 x、y 分開判讀，雙腳交錯時腳踝、腳跟或腳趾偶爾會有一兩幀跳到另一隻腳。骨頭長度不合理，
+或該幀明顯偏離前後幀，而且離推算位置超過人高 10%（長度合理時 15%）才算跳點；用前後正常幀補回偏掉的
+座標，最多連續 3 幀。`pose/keypoints_2d.json` 仍保留模型原本的輸出。
 
 ## S7：落地與步態
 

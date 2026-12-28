@@ -13,7 +13,7 @@ swift test
 
 真實 HRNet 比對需要[產生 fixtures](../Tests/RunnerPoseKitTests/Fixtures/README.md)。跳遠完整重播需要[真實案例資料](longjump_on_device.md#怎麼驗證)。保存測試摘要中的通過、失敗與略過案例。
 
-驗收 Server 的 Mix B 時，把已轉好的 `rtmpose_l_halpe26_mixb.mlpackage` 放入 `models/coreml/`，再執行以下指令。確認 bundled model 推論測試有執行。接著重建主 App 並跑 Local，manifest 應列出 `rtmpose_l_halpe26_mixb`。模型與權重來源見 [Mix B 指南](../scripts/pose_models/README.md#正式伺服器-mix-b)。
+驗收 2D 模型時，把已轉好的 `rtmpose_mobileone_s4_halpe26_r6.mlpackage`（跑步）和 `rtmpose_l_halpe26_mixb.mlpackage`（跳遠）放入 `models/coreml/`，再執行以下指令。確認 bundled model 推論測試有執行。接著重建主 App 並跑 Local，跑步的 manifest 應列出 `rtmpose_mobileone_s4_halpe26_r6`，跳遠應列出 `rtmpose_l_halpe26_mixb`。模型與權重來源見 [Mix B 指南](../scripts/pose_models/README.md#正式伺服器-mix-b)。
 
 ```bash
 scripts/fetch_models.sh --pose-model mixb --scales l

@@ -11,6 +11,7 @@ trap 'rm -rf "$TEST_ROOT"' EXIT
 mkdir -p \
   "$TEST_ROOT/scripts" \
   "$TEST_ROOT/models/coreml/rtmpose_l_halpe26_mixb.mlpackage/Data/com.apple.CoreML/weights" \
+  "$TEST_ROOT/models/coreml/rtmpose_mobileone_s4_halpe26_r6.mlpackage/Data/com.apple.CoreML/weights" \
   "$TEST_ROOT/Sources/RunnerPoseKit/Resources/HRNetRunnerWholeBody23.mlpackage" \
   "$TEST_ROOT/models/coreml/MotionAGFormerSmall81.mlpackage" \
   "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerLarge243.mlpackage" \
@@ -18,8 +19,10 @@ mkdir -p \
   "$TEST_ROOT/Sources/RunnerPoseKit/Resources/yolo26x.mlpackage" \
 
 cp "$SOURCE_ROOT/scripts/fetch_models.sh" "$TEST_ROOT/scripts/fetch_models.sh"
-printf 'manifest' > "$TEST_ROOT/models/coreml/rtmpose_l_halpe26_mixb.mlpackage/Manifest.json"
-printf 'weights' > "$TEST_ROOT/models/coreml/rtmpose_l_halpe26_mixb.mlpackage/Data/com.apple.CoreML/weights/weight.bin"
+for id in rtmpose_l_halpe26_mixb rtmpose_mobileone_s4_halpe26_r6; do
+  printf 'manifest' > "$TEST_ROOT/models/coreml/$id.mlpackage/Manifest.json"
+  printf 'weights' > "$TEST_ROOT/models/coreml/$id.mlpackage/Data/com.apple.CoreML/weights/weight.bin"
+done
 printf 'old' > "$TEST_ROOT/Sources/RunnerPoseKit/Resources/HRNetRunnerWholeBody23.mlpackage/model"
 printf 'motion' > "$TEST_ROOT/models/coreml/MotionAGFormerSmall81.mlpackage/model"
 printf 'old' > "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerLarge243.mlpackage/model"
@@ -46,7 +49,8 @@ if [[ "$staged_yolo" != "yolo26l.mlpackage" ]]; then
 fi
 
 test -d "$TEST_ROOT/Sources/RunnerPoseKit/Resources/rtmpose_l_halpe26_mixb.mlpackage"
+test -d "$TEST_ROOT/Sources/RunnerPoseKit/Resources/rtmpose_mobileone_s4_halpe26_r6.mlpackage"
 test ! -e "$TEST_ROOT/Sources/RunnerPoseKit/Resources/HRNetRunnerWholeBody23.mlpackage"
 test -d "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerSmall81.mlpackage"
 test ! -e "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerLarge243.mlpackage"
-printf 'PASS: model staging contains Mix B and only the selected YOLO scale, no HRNet and only the small 3D model\n'
+printf 'PASS: model staging contains Mix B, MobileOne-S4 and only the selected YOLO scale, no HRNet and only the small 3D model\n'

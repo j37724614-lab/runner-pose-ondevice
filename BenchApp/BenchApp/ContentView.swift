@@ -9,18 +9,20 @@ struct ContentView: View {
     @State private var runIndex = 0
     @State private var showResults = false
     @State private var isCheckingSpeed = false
+    @State private var isCheckingModels = false
 
     var body: some View {
         NavigationStack {
             Form {
-                SpeedCheckSection(isRunning: $isCheckingSpeed, isBlocked: runner.isBusy)
+                SpeedCheckSection(isRunning: $isCheckingSpeed, isBlocked: runner.isBusy || isCheckingModels)
+                ModelCheckSection(isRunning: $isCheckingModels, isBlocked: runner.isBusy || isCheckingSpeed)
                 Group {
                     videoSection
                     knobsSection
                     diagnosticsSection
                     runSection
                 }
-                .disabled(isCheckingSpeed)
+                .disabled(isCheckingSpeed || isCheckingModels)
                 if let r = runner.lastReport { ResultCard(report: r) }
                 if let e = runner.errorText {
                     Section { Text(e).font(.caption).foregroundStyle(.red) }

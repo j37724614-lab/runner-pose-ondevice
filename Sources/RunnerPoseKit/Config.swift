@@ -76,11 +76,12 @@ public struct Config: Sendable {
     public var prescanUseGrab: Bool = true
 
     // ---- S2 detection cadence ----
-    /// Run a fresh detection every N frames; extrapolate the bbox in between.
-    /// The production default is 1 so every processed frame gets a fresh bbox;
-    /// higher values remain available for explicit performance experiments.
+    /// Once the runner is locked past the start line, detect every N frames. The frames between
+    /// wait for the next detection and get a box between the two (`BBoxTracker`); if that detection
+    /// does not find the same runner they are detected after all. Every frame is posed. 1 detects
+    /// every frame.
     public var detectorCadence: Int = 1
-    /// Force a fresh detection if the tracker has coasted this many frames.
+    /// Never go longer than this many frames without a detection.
     public var trackerStalenessLimit: Int = 12
     /// Treat a fresh detection as the same runner when it overlaps the tracked box by at least this much.
     public var trackerMinIoU: Double = 0.05
