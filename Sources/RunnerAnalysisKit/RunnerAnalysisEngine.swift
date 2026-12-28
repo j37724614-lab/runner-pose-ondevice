@@ -114,7 +114,8 @@ public actor RunnerAnalysisEngine {
     ) -> AsyncStream<AnalysisEvent> {
         start(requestID: request.requestID) { engine, run in
             try run.stage(.validating) { try Self.validate(request) }
-            let cameras = try await engine.cameraStages(request, run: run)
+            let detected2D = try await engine.detect2D(request, run: run)
+            let cameras = try await engine.cameraStages(detected2D, request: request, run: run)
             return try await engine.jointStages(
                 cameras, request: request, comparisonGroupID: comparisonGroupID, run: run
             )
@@ -124,7 +125,10 @@ public actor RunnerAnalysisEngine {
     /// The camera stages of the one camera in `request`, whatever its index, written to
     /// `directory` as a ``CameraPart``. The `completed` event's message is that file's path.
     /// Fails when the runner is not in the video: a take must not be combined without a camera.
-    /// A long jump's part holds the 2D poses only: Server's rules finish it, not ``combine``.
+    /// Server's rules finish a long jump from its parts, not ``combine``. The camera at its pit (the
+    /// one without a calibration) first writes a ``LandingPart``, for Server to measure the jump
+    /// while the rest goes on: the message of the completed `sync` event is that file's path. The
+    /// event is `skipped` when there is no landing to send.
     public func analyzeCamera(
         _ request: AnalysisRequest,
         into directory: URL
@@ -138,7 +142,11 @@ public actor RunnerAnalysisEngine {
             }
             var request = request
             request.outputPolicy.includeOverlays = false // as for any take of several cameras
-            let stages = try await engine.cameraStages(request, run: run)
+            let detected2D = try await engine.detect2D(request, run: run)
+            if request.analysisKind == .longJump, request.cameras[0].calibration == nil {
+                Self.handOverLanding(of: detected2D, request: request, into: directory, run: run)
+            }
+            let stages = try await engine.cameraStages(detected2D, request: request, run: run)
             guard stages.corrected2D.frames.contains(where: \.valid) else {
                 throw RunnerAnalysisError.processingFailed("No runner was found in this camera's video.")
             }
@@ -238,11 +246,27 @@ public actor RunnerAnalysisEngine {
         activeRunID = nil
     }
 
-    /// 2D, the leg fix and 3D: each camera of `request` on its own.
-    private func cameraStages(
-        _ request: AnalysisRequest,
+    /// Only a head start for Server: without it the jump is measured when everything is there.
+    private static func handOverLanding(
+        of detected2D: Analysis2DResult,
+        request: AnalysisRequest,
+        into directory: URL,
         run: AnalysisRun
-    ) async throws -> CameraStages {
+    ) {
+        do {
+            let video = try RunnerPose2DAdapter.videoURL(from: request.cameras[0].video.uri)
+            guard let part = try LandingPart(poses: detected2D.frames, video: video) else {
+                return run.emit(.sync, .skipped, message: "No landing was seen.")
+            }
+            let url = try part.write(into: directory, requestID: request.requestID)
+            run.emit(.sync, .completed, message: url.path)
+        } catch {
+            run.emit(.sync, .skipped, message: String(describing: error))
+        }
+    }
+
+    /// Where the runner's joints are in every camera of `request`.
+    private func detect2D(_ request: AnalysisRequest, run: AnalysisRun) async throws -> Analysis2DResult {
         run.begin(.pose2d)
         let detected2D: Analysis2DResult
         do {
@@ -255,22 +279,28 @@ public actor RunnerAnalysisEngine {
         run.temporaryFile = detected2D.overlayVideoURL
         try Task.checkCancellation()
         run.complete(.pose2d, durationSeconds: detected2D.durationSeconds)
-        // Server analyses a long jump from the 2D poses and does the rest itself: the direction,
-        // the lines (the runway camera is needed past its end line), the leg fix and 3D.
-        if request.analysisKind == .longJump {
-            run.skip(.pose3d, warning: Self.longJumpOnServerWarning)
-            return CameraStages(stored2D: detected2D, corrected2D: detected2D)
-        }
+        return detected2D
+    }
+
+    /// The leg fix and 3D: each camera of `request` on its own.
+    private func cameraStages(
+        _ detected2D: Analysis2DResult,
+        request: AnalysisRequest,
+        run: AnalysisRun
+    ) async throws -> CameraStages {
         // Later stages measure along the same start -> end lines the 2D stage tracked with.
         let stageRequest = request.turningAround(cameraIndices: detected2D.reversedCameraIndices)
-        // and, like Server, only analyse the frames between those lines.
-        let tracked2D = TrackedStretch.trimmed(detected2D, request: stageRequest)
+        // and, like Server, only analyse the frames between those lines. A long jump keeps every
+        // frame: Server's rules pick theirs, past the end line too (the landing).
+        let isLongJump = request.analysisKind == .longJump
+        let tracked2D = isLongJump ? detected2D : TrackedStretch.trimmed(detected2D, request: stageRequest)
         // Server's leg fix for models that need it (Mix B) goes to every later stage, while
         // keypoints_2d.json keeps the model's own labels, as Server's does.
-        // Then foot points that jumped for a frame are put back (Local only, not on Server).
-        let corrected2D = FootJumpRepair.repaired(
-            LegIdentityKalman.corrected(tracked2D, request: stageRequest)
-        )
+        var corrected2D = LegIdentityKalman.corrected(tracked2D, request: stageRequest)
+        if !isLongJump {
+            // Foot points that jumped for a frame are put back (Local only, not on Server).
+            corrected2D = FootJumpRepair.repaired(corrected2D)
+        }
         var stored2D = tracked2D
         stored2D.legIdentityKalmanCSV = corrected2D.legIdentityKalmanCSV
 
@@ -427,7 +457,6 @@ public actor RunnerAnalysisEngine {
         return storedResult.bundleURL
     }
 
-    static let longJumpOnServerWarning = "Server makes a long jump's 3D from the 2D poses."
     static let missing3DWarning =
         "\(CoreMLMotionAGFormerPredictor.resourceName) is not bundled; 3D and angles were skipped."
 

@@ -83,7 +83,7 @@ let package = Package(
         ),
         .target(
             name: "RunnerAnalysisKit",
-            dependencies: ["RunnerPoseKit"],
+            dependencies: ["RunnerPoseKit", "LongJumpKit"],
             resources: runnerAnalysisResources
         ),
         // The whole Local engine on one fixed video with fixed anchors, on the Mac, compared with

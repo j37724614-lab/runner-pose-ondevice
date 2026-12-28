@@ -110,19 +110,25 @@ final class CameraPartTests: XCTestCase {
     }
 
     /// Server's rules finish a long jump: it gets every frame the model saw, past the end line too,
-    /// under the model's own left and right.
-    func testALongJumpsPartHasThe2DPosesOnly() async throws {
+    /// under the model's own left and right and after the leg fix, with the 3D made from the latter.
+    func testALongJumpsPartHasEveryFrame() async throws {
         var request = only(0, of: try twoCameras())
         request.analysisKind = .longJump
         let events = await collect(await engine().analyzeCamera(request, into: directory))
         XCTAssertEqual(events.map(\.stage), [
-            .validating, .validating, .pose2d, .pose2d, .pose3d, .export, .export, .completed,
+            .validating, .validating, .pose2d, .pose2d, .pose3d, .pose3d, .export, .export, .completed,
         ])
         let part = URL(fileURLWithPath: try XCTUnwrap(events.last?.message))
         let stages = try CameraPart.read(from: part).stages
         let detected = try await StoredPoses().process(request: request)
         XCTAssertEqual(stages.stored2D.frames, detected.frames)
-        XCTAssertNil(stages.pose3D)
+        let corrected = LegIdentityKalman.corrected(detected, request: request)
+        XCTAssertNotEqual(corrected.frames, detected.frames)
+        XCTAssertEqual(stages.corrected2D.frames, corrected.frames)
+        let expected3D = try await PoseDerived3D().process(
+            pose2D: corrected, request: request.turningAround(cameraIndices: detected.reversedCameraIndices)
+        )
+        XCTAssertEqual(stages.pose3D, expected3D)
 
         let error = await collect(
             await engine().combine(partsAt: [part], requestID: take, cameraCount: 1)
@@ -137,6 +143,33 @@ final class CameraPartTests: XCTestCase {
         request.cameras[0].calibration = nil
         let events = await collect(await engine().analyzeCamera(request, into: directory))
         XCTAssertEqual(events.last?.stage, .completed, "\(String(describing: events.last?.error))")
+        // a run has no landing, which must not keep it from being analysed
+        XCTAssertEqual(events.first { $0.stage == .sync }?.status, .skipped)
+    }
+
+    /// Server measures the jump from the landing while the 3D is still to come.
+    func testThePitCameraHandsOverTheLandingBeforeThe3D() async throws {
+        var request = only(1, of: try twoCameras())
+        request.analysisKind = .longJump
+        request.cameras[0].calibration = nil
+        request.cameras[0].video.uri = LandingPartTests.video.path
+        let events = await collect(
+            await engine(pose2D: JumpPoses()).analyzeCamera(request, into: directory)
+        )
+        XCTAssertEqual(events.map(\.stage), [
+            .validating, .validating, .pose2d, .pose2d, .sync, .pose3d, .pose3d, .export, .export, .completed,
+        ])
+        let path = try XCTUnwrap(events.first { $0.stage == .sync }?.message)
+        XCTAssertEqual(URL(fileURLWithPath: path).lastPathComponent, "\(take.uuidString)-landing.json")
+        let part = try JSONDecoder().decode(LandingPart.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        XCTAssertEqual(part.frames, SyntheticJump.poses())
+
+        // the camera at the runway sees no landing worth sending
+        request.cameras[0].calibration = try twoCameras().cameras[1].calibration
+        let runway = await collect(
+            await engine(pose2D: JumpPoses()).analyzeCamera(request, into: directory)
+        )
+        XCTAssertFalse(runway.contains { $0.stage == .sync })
     }
 
     // MARK: Helpers
@@ -234,6 +267,15 @@ private struct StoredPoses: Analysis2DProcessing {
             }
         }
         return result
+    }
+}
+
+private struct JumpPoses: Analysis2DProcessing {
+    func process(request: AnalysisRequest) async throws -> Analysis2DResult {
+        Analysis2DResult(
+            frames: SyntheticJump.poses(), durationSeconds: 1, models: [mixB],
+            legIdentityDPEnabled: false, legIdentityKalmanEnabled: true
+        )
     }
 }
 

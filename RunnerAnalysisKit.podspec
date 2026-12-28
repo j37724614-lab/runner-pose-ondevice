@@ -11,6 +11,7 @@ Pod::Spec.new do |s|
     'RunnerAnalysisKitResources' => ['Sources/RunnerAnalysisKit/Resources/**/*']
   }
   s.dependency 'RunnerPoseKit', '= 0.1.0'
+  s.dependency 'LongJumpKit', '= 0.1.0'
   s.ios.deployment_target = '16.0'
   s.swift_version = '5.9'
 end

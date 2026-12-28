@@ -23,10 +23,20 @@ LongJumpKit 只用 Foundation，不依賴 Core ML 或 AVFoundation，所以：
 | 回顧圖形的資料（`_overlay`） | 完成，完全相同 |
 | 整體分析 `LongJumpAnalysis.analyse` | 完成。33 案的整份結果都相同；唯一的差異是一條起跳線的繪圖座標差了 3e-12 px |
 | 手機上的分割模型（Core ML） | 還沒做，見「沙痕」一節 |
-| 接進 RunnerAnalysisKit／App | 還沒做，要在 Mac 上進行 |
+| 接進 RunnerAnalysisKit／App | 只用到事件偵測（見「成績先出來」）；規則仍由 Server 判定 |
 | 檢查圖（landing_check.jpg 等） | 不移植。改成播放時再畫（計畫階段 4） |
 
 2026-12-05 在 Linux Docker 重跑 Release 測試，53 項全數通過，含 33 案完整分析重播和 5 案沙痕搜尋。11 月移除 Server 已淘汰的 `slowestFootSpeed` 後，原 fixture 的舊欄位仍可讀取。
+
+## 成績先出來（2026-12-28）
+
+拍沙坑的手機算完 2D 骨架，就先交出 `LandingPart`：全部骨架，加上影片的第一幀和落地前後那一段。Server 只靠這些
+就能找沙痕、量距離；3D、角度、助跑機的資料和完整影片之後才到。
+
+- 要送哪些影格，由 `JumpEventDetection` 找到的落地決定：落地前 1 秒，到選手起身。
+- 影片段落是原檔的位元組（`VideoExcerpt`），不重新壓縮。Server 放回原來的位置，解出來的影格編號和像素都和
+  完整影片相同。
+- 這只決定送哪一段。犯規和距離用的是 Server 的規則；影片範圍不夠時 Server 不猜，等完整分析。
 
 ## 怎麼用
 
