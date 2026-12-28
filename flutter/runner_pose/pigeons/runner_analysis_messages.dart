@@ -152,6 +152,18 @@ abstract class RunnerAnalysisHostApi {
   @async
   void startAnalysis(RunnerAnalysisRequestMessage request);
 
+  /// The part of a take that needs only this phone's video (`videos` has one
+  /// entry, with its index in the take). The completed event's bundlePath is a
+  /// file for the phone that combines the take.
+  @async
+  void startCameraAnalysis(RunnerAnalysisRequestMessage request);
+
+  /// The rest of the analysis, on every camera's file of take [requestId]. The
+  /// completed event's bundlePath is a result bundle, as from startAnalysis.
+  @async
+  void startCombining(
+      String requestId, List<String?> partPaths, int cameraCount);
+
   @async
   void cancelAnalysis();
 

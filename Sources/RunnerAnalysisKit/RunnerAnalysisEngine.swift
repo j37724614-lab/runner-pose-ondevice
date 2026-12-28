@@ -71,6 +71,12 @@ public struct SystemAnalysisClock: AnalysisClock {
 
 /// High-level Local analysis entry point. Flutter consumes this event stream;
 /// individual pipeline stages remain private implementation details.
+///
+/// An analysis is two halves. The camera stages (2D, leg fix, 3D) need one camera's video and
+/// nothing from the others; the joint stages (speed, gait, export) carry on from one camera to the
+/// next. ``analyze(_:comparisonGroupID:)`` runs both here. When every phone analyses what it
+/// filmed, each runs ``analyzeCamera(_:into:)`` and one phone runs
+/// ``combine(partsAt:requestID:cameraCount:)`` on what they wrote; the result is the same.
 public actor RunnerAnalysisEngine {
     private let pose2D: any Analysis2DProcessing
     private let pose3D: (any Analysis3DProcessing)?
@@ -100,31 +106,76 @@ public actor RunnerAnalysisEngine {
         self.breadcrumbs = breadcrumbs
     }
 
+    /// The whole analysis of every camera in `request`. The `completed` event's message is the
+    /// result bundle's path.
     public func analyze(
         _ request: AnalysisRequest,
         comparisonGroupID: UUID? = nil
     ) -> AsyncStream<AnalysisEvent> {
-        activeTask?.cancel()
-        let runID = UUID()
-        activeRunID = runID
-        let (stream, continuation) = AsyncStream.makeStream(of: AnalysisEvent.self)
-        let breadcrumbs = breadcrumbs
-        activeTask = Task { [weak self] in
-            guard let self else { return }
-            // Stages reach the trail through the task, without a parameter.
-            await AnalysisBreadcrumbs.$current.withValue(breadcrumbs) {
-                await self.run(
-                    request,
-                    runID: runID,
-                    comparisonGroupID: comparisonGroupID,
-                    continuation: continuation
-                )
+        start(requestID: request.requestID) { engine, run in
+            try run.stage(.validating) { try Self.validate(request) }
+            let cameras = try await engine.cameraStages(request, run: run)
+            return try await engine.jointStages(
+                cameras, request: request, comparisonGroupID: comparisonGroupID, run: run
+            )
+        }
+    }
+
+    /// The camera stages of the one camera in `request`, whatever its index, written to
+    /// `directory` as a ``CameraPart``. The `completed` event's message is that file's path.
+    /// Fails when the runner is not in the video: a take must not be combined without a camera.
+    /// A long jump's part holds the 2D poses only: Server's rules finish it, not ``combine``.
+    public func analyzeCamera(
+        _ request: AnalysisRequest,
+        into directory: URL
+    ) -> AsyncStream<AnalysisEvent> {
+        start(requestID: request.requestID) { engine, run in
+            try run.stage(.validating) {
+                try Self.validateInputs(request)
+                guard request.cameras.count == 1 else {
+                    throw RunnerAnalysisError.invalidRequest("A camera part needs exactly one camera.")
+                }
+            }
+            var request = request
+            request.outputPolicy.includeOverlays = false // as for any take of several cameras
+            let stages = try await engine.cameraStages(request, run: run)
+            guard stages.corrected2D.frames.contains(where: \.valid) else {
+                throw RunnerAnalysisError.processingFailed("No runner was found in this camera's video.")
+            }
+            return try run.stage(.export) {
+                do {
+                    return try CameraPart(request: request, stages: stages).write(into: directory)
+                } catch {
+                    throw RunnerAnalysisError.storageFailed(String(describing: error))
+                }
             }
         }
-        continuation.onTermination = { [weak self] _ in
-            Task { await self?.cancel(runID: runID) }
+    }
+
+    /// The joint stages on the parts of one take, in any order. Fails unless the parts are
+    /// cameras 0..<`cameraCount` of take `requestID`, analysed with the same models and settings.
+    /// The `completed` event's message is the result bundle's path.
+    public func combine(
+        partsAt urls: [URL],
+        requestID: UUID,
+        cameraCount: Int
+    ) -> AsyncStream<AnalysisEvent> {
+        start(requestID: requestID) { engine, run in
+            let take = try run.stage(.validating) {
+                let take = try CameraPart.joined(
+                    urls.map(CameraPart.read(from:)), requestID: requestID, cameraCount: cameraCount
+                )
+                guard take.request.analysisKind != .longJump else {
+                    throw RunnerAnalysisError.invalidRequest("A long jump is finished by Server.")
+                }
+                try Self.validate(take.request)
+                return take
+            }
+            run.addCameraStages(take.stages)
+            return try await engine.jointStages(
+                take.stages, request: take.request, comparisonGroupID: nil, run: run
+            )
         }
-        return stream
     }
 
     public func cancel() {
@@ -136,269 +187,253 @@ public actor RunnerAnalysisEngine {
         activeTask?.cancel()
     }
 
-    private func run(
-        _ request: AnalysisRequest,
-        runID: UUID,
-        comparisonGroupID: UUID?,
-        continuation: AsyncStream<AnalysisEvent>.Continuation
-    ) async {
-        var sequence = 0
-        var stages: [AnalysisStageResult] = []
-        let resourceSampler = AnalysisResourceSampler()
-        resourceSampler.start(stage: .validating)
-        defer { resourceSampler.stop() }
-
-        func event(
-            _ stage: AnalysisStage,
-            _ status: AnalysisEventStatus,
-            message: String? = nil,
-            error: AnalysisFailure? = nil
-        ) -> AnalysisEvent {
-            defer { sequence += 1 }
-            return AnalysisEvent(
-                requestID: request.requestID,
-                runID: runID,
-                sequence: sequence,
-                timestamp: clock.now(),
-                stage: stage,
-                status: status,
-                message: message,
-                error: error
-            )
-        }
-
-        /// Written to the trail before Flutter sees it, so an abort in the
-        /// step that follows still leaves the step's start on disk.
-        func emit(_ event: AnalysisEvent) {
-            var line = "\(event.stage.rawValue) \(event.status.rawValue)"
-            if let message = event.message { line += " | \(message)" }
-            if let error = event.error { line += " | \(error.code): \(error.message)" }
-            breadcrumbs?.mark(line)
-            continuation.yield(event)
-        }
-
-        do {
-            emit(event(.validating, .started))
-            try validate(request)
-            try Task.checkCancellation()
-            emit(event(.validating, .completed))
-            stages.append(.init(name: .validating, status: .completed))
-
-            resourceSampler.setStage(.pose2d)
-            emit(event(.pose2d, .started))
-            let detected2D: Analysis2DResult
-            do {
-                detected2D = try await pose2D.process(request: request)
-            } catch is CancellationError {
-                throw RunnerAnalysisError.cancelled
-            } catch {
-                throw RunnerAnalysisError.processingFailed(String(describing: error))
-            }
-            try Task.checkCancellation()
-            emit(event(.pose2d, .completed))
-            defer {
-                if let overlayURL = detected2D.overlayVideoURL {
-                    try? FileManager.default.removeItem(at: overlayURL)
-                }
-            }
-            stages.append(.init(
-                name: .pose2d,
-                status: .completed,
-                durationSeconds: detected2D.durationSeconds
-            ))
-            // Later stages measure along the same start -> end lines the 2D stage tracked with.
-            let stageRequest = request.turningAround(cameraIndices: detected2D.reversedCameraIndices)
-            // and, like Server, only analyse the frames between those lines.
-            let tracked2D = TrackedStretch.trimmed(detected2D, request: stageRequest)
-            // Server's leg fix for models that need it (Mix B) goes to every later stage, while
-            // keypoints_2d.json keeps the model's own labels, as Server's does.
-            var result2D = LegIdentityKalman.corrected(tracked2D, request: stageRequest)
-            if request.analysisKind == .running {
-                // Local only, not on Server; not checked on long jumps yet.
-                result2D = FootJumpRepair.repaired(result2D)
-            }
-            var stored2D = tracked2D
-            stored2D.legIdentityKalmanCSV = result2D.legIdentityKalmanCSV
-
-            let result3D: Analysis3DResult?
-            if let pose3D {
-                resourceSampler.setStage(.pose3d)
-                emit(event(.pose3d, .started))
+    /// Runs `work`, whose value is the finished file or bundle, and turns its outcome into the
+    /// stream's last event. A run started while another is going cancels that one.
+    private func start(
+        requestID: UUID,
+        _ work: @escaping @Sendable (RunnerAnalysisEngine, AnalysisRun) async throws -> URL
+    ) -> AsyncStream<AnalysisEvent> {
+        activeTask?.cancel()
+        let runID = UUID()
+        activeRunID = runID
+        let (stream, continuation) = AsyncStream.makeStream(of: AnalysisEvent.self)
+        let run = AnalysisRun(
+            requestID: requestID,
+            runID: runID,
+            clock: clock,
+            breadcrumbs: breadcrumbs,
+            continuation: continuation
+        )
+        let breadcrumbs = breadcrumbs
+        // The run keeps the engine until it is over: a caller that holds only the stream still gets
+        // its last event.
+        activeTask = Task {
+            // Stages reach the trail through the task, without a parameter.
+            await AnalysisBreadcrumbs.$current.withValue(breadcrumbs) {
+                run.sampler.start(stage: .validating)
+                defer { run.close() }
                 do {
-                    result3D = try await pose3D.process(pose2D: result2D, request: stageRequest)
+                    let output = try await work(self, run)
+                    run.emit(.completed, .completed, message: output.path)
                 } catch is CancellationError {
-                    throw RunnerAnalysisError.cancelled
+                    run.fail(.cancelled)
                 } catch let error as RunnerAnalysisError {
-                    throw error
+                    run.fail(error)
                 } catch {
-                    throw RunnerAnalysisError.processingFailed(String(describing: error))
+                    run.fail(.processingFailed(String(describing: error)))
                 }
-                try Task.checkCancellation()
-                emit(event(.pose3d, .completed))
-                stages.append(.init(
-                    name: .pose3d,
-                    status: .completed,
-                    durationSeconds: result3D?.durationSeconds,
-                    warnings: result3D?.warnings.isEmpty == false ? result3D?.warnings : nil
-                ))
-            } else {
-                result3D = nil
-                let warning = "\(CoreMLMotionAGFormerPredictor.resourceName) is not bundled; 3D and angles were skipped."
-                emit(event(.pose3d, .skipped, message: warning))
-                stages.append(.init(name: .pose3d, status: .skipped, warnings: [warning]))
             }
-
-            resourceSampler.setStage(.speed)
-            emit(event(.speed, .started))
-            let kinematicsResult: AnalysisKinematicsResult
-            do {
-                kinematicsResult = try kinematics.process(pose2D: result2D, request: stageRequest)
-            } catch let error as RunnerAnalysisError {
-                throw error
-            } catch {
-                throw RunnerAnalysisError.processingFailed(String(describing: error))
-            }
-            try Task.checkCancellation()
-            let storedKinematics: AnalysisKinematicsResult?
-            if kinematicsResult.frames.isEmpty {
-                storedKinematics = nil
-                let warning = kinematicsResult.warnings.first
-                    ?? "Distance, speed and acceleration need valid camera calibration."
-                emit(event(.speed, .skipped, message: warning))
-                stages.append(.init(name: .speed, status: .skipped, warnings: [warning]))
-            } else {
-                storedKinematics = kinematicsResult
-                emit(event(.speed, .completed))
-                stages.append(.init(
-                    name: .speed,
-                    status: .completed,
-                    durationSeconds: kinematicsResult.durationSeconds,
-                    warnings: kinematicsResult.warnings.isEmpty ? nil : kinematicsResult.warnings
-                ))
-            }
-
-            resourceSampler.setStage(.gait)
-            emit(event(.gait, .started))
-            let gaitResult: AnalysisGaitResult
-            do {
-                gaitResult = try gait.process(
-                    pose2D: result2D,
-                    kinematics: storedKinematics,
-                    request: stageRequest
-                )
-            } catch let error as RunnerAnalysisError {
-                throw error
-            } catch {
-                throw RunnerAnalysisError.processingFailed(String(describing: error))
-            }
-            try Task.checkCancellation()
-            emit(event(.gait, .completed))
-            stages.append(.init(
-                name: .gait,
-                status: .completed,
-                durationSeconds: gaitResult.durationSeconds,
-                warnings: gaitResult.warnings.isEmpty ? nil : gaitResult.warnings
-            ))
-
-            resourceSampler.setStage(.export)
-            emit(event(.export, .started))
-            // Server's total_time_seconds is the runner's time over the tracked frames, and the
-            // contract writes 0 when speed was not computed. Analysis time is in the stage durations.
-            let totalTime = storedKinematics?.runTimeSeconds(
-                fpsByCamera: Dictionary(
-                    stageRequest.cameras.map { ($0.cameraIndex, $0.video.fps) },
-                    uniquingKeysWith: { first, _ in first }
-                )
-            ) ?? 0
-            var warnings = (result3D?.warnings ?? [])
-                + kinematicsResult.warnings
-                + gaitResult.warnings
-            for cameraIndex in result2D.reversedCameraIndices.sorted() {
-                warnings.append(
-                    "Camera \(cameraIndex): the runner moves from the clicked end line towards the start line; "
-                        + "the start and end lines were swapped."
-                )
-            }
-            if result3D == nil {
-                warnings.append("MotionAGFormer 3D and angles are unavailable because the model is not bundled.")
-            }
-            if storedKinematics == nil {
-                warnings.append("Distance, speed and acceleration were skipped because calibrated distance was unavailable.")
-            }
-            if request.cameras.count > 1 && request.outputPolicy.includeOverlays {
-                warnings.append("Per-camera overlays are deferred to Step 19.")
-            }
-            let manifest = AnalysisResultManifest(
-                requestID: request.requestID,
-                runID: runID,
-                comparisonGroupID: comparisonGroupID,
-                createdAt: clock.now(),
-                configSha256: try configurationHash(request),
-                inputVideos: request.cameras.map {
-                    AnalysisInputVideoDescriptor(cameraIndex: $0.cameraIndex, sha256: $0.video.sha256)
-                },
-                stages: stages + [.init(name: .export, status: .completed)],
-                summary: AnalysisSummary(
-                    totalTimeSeconds: totalTime,
-                    averageSpeedMPS: storedKinematics?.averageSpeedMPS,
-                    averageAccelerationMPS2: storedKinematics?.averageAccelerationMPS2,
-                    detectedSteps: gaitResult.steps.steps.count,
-                    averageCadenceSPM: gaitResult.steps.averageCadenceSPM,
-                    averageStepLengthM: gaitResult.steps.averageStepLengthM,
-                    maximumSpeedMPS: storedKinematics?.maximumSpeedMPS
-                ),
-                engine: AnalysisEngineDescriptor(
-                    name: "RunnerAnalysisKit",
-                    version: "0.1.0-shell",
-                    models: result2D.models + (result3D?.models ?? [])
-                ),
-                warnings: warnings
-            )
-            let storedResult: StoredAnalysisResult
-            do {
-                storedResult = try await storage.finalize(
-                    manifest: manifest,
-                    pose2D: stored2D,
-                    pose3D: result3D,
-                    kinematics: storedKinematics,
-                    gait: gaitResult,
-                    resourceSampler: resourceSampler
-                )
-            } catch is CancellationError {
-                throw RunnerAnalysisError.cancelled
-            } catch let error as RunnerAnalysisError {
-                throw error
-            } catch {
-                throw RunnerAnalysisError.storageFailed(String(describing: error))
-            }
-            try Task.checkCancellation()
-            emit(event(.export, .completed))
-            emit(event(.completed, .completed, message: storedResult.bundleURL.path))
-        } catch is CancellationError {
-            emit(event(.failed, .failed, error: RunnerAnalysisError.cancelled.failure))
-        } catch let error as RunnerAnalysisError {
-            emit(event(.failed, .failed, error: error.failure))
-        } catch {
-            let wrapped = RunnerAnalysisError.processingFailed(String(describing: error))
-            emit(event(.failed, .failed, error: wrapped.failure))
+            continuation.finish()
+            await self.finished(runID: runID)
         }
-        continuation.finish()
-        if activeRunID == runID {
-            activeTask = nil
-            activeRunID = nil
+        continuation.onTermination = { [weak self] _ in
+            Task { [weak self] in await self?.cancel(runID: runID) }
         }
+        return stream
     }
 
-    private func validate(_ request: AnalysisRequest) throws {
-        guard request.schemaVersion == AnalysisContract.schemaVersion else {
-            throw RunnerAnalysisError.invalidRequest("Unsupported schema version: \(request.schemaVersion)")
+    private func finished(runID: UUID) {
+        guard activeRunID == runID else { return }
+        activeTask = nil
+        activeRunID = nil
+    }
+
+    /// 2D, the leg fix and 3D: each camera of `request` on its own.
+    private func cameraStages(
+        _ request: AnalysisRequest,
+        run: AnalysisRun
+    ) async throws -> CameraStages {
+        run.begin(.pose2d)
+        let detected2D: Analysis2DResult
+        do {
+            detected2D = try await pose2D.process(request: request)
+        } catch is CancellationError {
+            throw RunnerAnalysisError.cancelled
+        } catch {
+            throw RunnerAnalysisError.processingFailed(String(describing: error))
         }
-        guard request.computeTargets.contains(.local) else {
-            throw RunnerAnalysisError.invalidRequest("Local engine requires compute_targets to contain local.")
+        run.temporaryFile = detected2D.overlayVideoURL
+        try Task.checkCancellation()
+        run.complete(.pose2d, durationSeconds: detected2D.durationSeconds)
+        // Server analyses a long jump from the 2D poses and does the rest itself: the direction,
+        // the lines (the runway camera is needed past its end line), the leg fix and 3D.
+        if request.analysisKind == .longJump {
+            run.skip(.pose3d, warning: Self.longJumpOnServerWarning)
+            return CameraStages(stored2D: detected2D, corrected2D: detected2D)
         }
-        guard !request.cameras.isEmpty else {
-            throw RunnerAnalysisError.invalidRequest("At least one camera is required.")
+        // Later stages measure along the same start -> end lines the 2D stage tracked with.
+        let stageRequest = request.turningAround(cameraIndices: detected2D.reversedCameraIndices)
+        // and, like Server, only analyse the frames between those lines.
+        let tracked2D = TrackedStretch.trimmed(detected2D, request: stageRequest)
+        // Server's leg fix for models that need it (Mix B) goes to every later stage, while
+        // keypoints_2d.json keeps the model's own labels, as Server's does.
+        // Then foot points that jumped for a frame are put back (Local only, not on Server).
+        let corrected2D = FootJumpRepair.repaired(
+            LegIdentityKalman.corrected(tracked2D, request: stageRequest)
+        )
+        var stored2D = tracked2D
+        stored2D.legIdentityKalmanCSV = corrected2D.legIdentityKalmanCSV
+
+        var result3D: Analysis3DResult?
+        if let pose3D {
+            run.begin(.pose3d)
+            do {
+                result3D = try await pose3D.process(pose2D: corrected2D, request: stageRequest)
+            } catch is CancellationError {
+                throw RunnerAnalysisError.cancelled
+            } catch let error as RunnerAnalysisError {
+                throw error
+            } catch {
+                throw RunnerAnalysisError.processingFailed(String(describing: error))
+            }
+            try Task.checkCancellation()
+            run.complete(
+                .pose3d,
+                durationSeconds: result3D?.durationSeconds,
+                warnings: result3D?.warnings ?? []
+            )
+        } else {
+            run.skip(.pose3d, warning: Self.missing3DWarning)
         }
+        return CameraStages(stored2D: stored2D, corrected2D: corrected2D, pose3D: result3D)
+    }
+
+    /// Speed, gait and the result bundle: they follow the runner from one camera to the next.
+    private func jointStages(
+        _ cameras: CameraStages,
+        request: AnalysisRequest,
+        comparisonGroupID: UUID?,
+        run: AnalysisRun
+    ) async throws -> URL {
+        let result2D = cameras.corrected2D
+        let result3D = cameras.pose3D
+        let stageRequest = request.turningAround(cameraIndices: result2D.reversedCameraIndices)
+
+        run.begin(.speed)
+        let kinematicsResult: AnalysisKinematicsResult
+        do {
+            kinematicsResult = try kinematics.process(pose2D: result2D, request: stageRequest)
+        } catch let error as RunnerAnalysisError {
+            throw error
+        } catch {
+            throw RunnerAnalysisError.processingFailed(String(describing: error))
+        }
+        try Task.checkCancellation()
+        let storedKinematics: AnalysisKinematicsResult?
+        if kinematicsResult.frames.isEmpty {
+            storedKinematics = nil
+            run.skip(
+                .speed,
+                warning: kinematicsResult.warnings.first
+                    ?? "Distance, speed and acceleration need valid camera calibration."
+            )
+        } else {
+            storedKinematics = kinematicsResult
+            run.complete(
+                .speed,
+                durationSeconds: kinematicsResult.durationSeconds,
+                warnings: kinematicsResult.warnings
+            )
+        }
+
+        run.begin(.gait)
+        let gaitResult: AnalysisGaitResult
+        do {
+            gaitResult = try gait.process(
+                pose2D: result2D,
+                kinematics: storedKinematics,
+                request: stageRequest
+            )
+        } catch let error as RunnerAnalysisError {
+            throw error
+        } catch {
+            throw RunnerAnalysisError.processingFailed(String(describing: error))
+        }
+        try Task.checkCancellation()
+        run.complete(.gait, durationSeconds: gaitResult.durationSeconds, warnings: gaitResult.warnings)
+
+        run.begin(.export)
+        // Server's total_time_seconds is the runner's time over the tracked frames, and the
+        // contract writes 0 when speed was not computed. Analysis time is in the stage durations.
+        let totalTime = storedKinematics?.runTimeSeconds(
+            fpsByCamera: Dictionary(
+                stageRequest.cameras.map { ($0.cameraIndex, $0.video.fps) },
+                uniquingKeysWith: { first, _ in first }
+            )
+        ) ?? 0
+        var warnings = (result3D?.warnings ?? [])
+            + kinematicsResult.warnings
+            + gaitResult.warnings
+        for cameraIndex in result2D.reversedCameraIndices.sorted() {
+            warnings.append(
+                "Camera \(cameraIndex): the runner moves from the clicked end line towards the start line; "
+                    + "the start and end lines were swapped."
+            )
+        }
+        if result3D == nil {
+            warnings.append("MotionAGFormer 3D and angles are unavailable because the model is not bundled.")
+        }
+        if storedKinematics == nil {
+            warnings.append("Distance, speed and acceleration were skipped because calibrated distance was unavailable.")
+        }
+        if request.cameras.count > 1 && request.outputPolicy.includeOverlays {
+            warnings.append("Per-camera overlays are deferred to Step 19.")
+        }
+        let manifest = AnalysisResultManifest(
+            requestID: request.requestID,
+            runID: run.runID,
+            comparisonGroupID: comparisonGroupID,
+            createdAt: clock.now(),
+            configSha256: try configurationHash(request),
+            inputVideos: request.cameras.map {
+                AnalysisInputVideoDescriptor(cameraIndex: $0.cameraIndex, sha256: $0.video.sha256)
+            },
+            stages: run.stages + [.init(name: .export, status: .completed)],
+            summary: AnalysisSummary(
+                totalTimeSeconds: totalTime,
+                averageSpeedMPS: storedKinematics?.averageSpeedMPS,
+                averageAccelerationMPS2: storedKinematics?.averageAccelerationMPS2,
+                detectedSteps: gaitResult.steps.steps.count,
+                averageCadenceSPM: gaitResult.steps.averageCadenceSPM,
+                averageStepLengthM: gaitResult.steps.averageStepLengthM,
+                maximumSpeedMPS: storedKinematics?.maximumSpeedMPS
+            ),
+            engine: AnalysisEngineDescriptor(
+                name: "RunnerAnalysisKit",
+                version: "0.1.0-shell",
+                models: result2D.models + (result3D?.models ?? [])
+            ),
+            warnings: warnings
+        )
+        let storedResult: StoredAnalysisResult
+        do {
+            storedResult = try await storage.finalize(
+                manifest: manifest,
+                pose2D: cameras.stored2D,
+                pose3D: result3D,
+                kinematics: storedKinematics,
+                gait: gaitResult,
+                resourceSampler: run.sampler
+            )
+        } catch is CancellationError {
+            throw RunnerAnalysisError.cancelled
+        } catch let error as RunnerAnalysisError {
+            throw error
+        } catch {
+            throw RunnerAnalysisError.storageFailed(String(describing: error))
+        }
+        try Task.checkCancellation()
+        run.complete(.export)
+        return storedResult.bundleURL
+    }
+
+    static let longJumpOnServerWarning = "Server makes a long jump's 3D from the 2D poses."
+    static let missing3DWarning =
+        "\(CoreMLMotionAGFormerPredictor.resourceName) is not bundled; 3D and angles were skipped."
+
+    /// `request` holds every camera of its take, 0, 1, 2...
+    private static func validate(_ request: AnalysisRequest) throws {
+        try validateInputs(request)
         let indices = request.cameras.map(\.cameraIndex)
         guard Set(indices).count == indices.count else {
             throw RunnerAnalysisError.invalidRequest("camera_index values must be unique.")
@@ -407,6 +442,18 @@ public actor RunnerAnalysisEngine {
             throw RunnerAnalysisError.invalidRequest(
                 "camera_index values must be sorted, contiguous, and start at zero."
             )
+        }
+    }
+
+    private static func validateInputs(_ request: AnalysisRequest) throws {
+        guard request.schemaVersion == AnalysisContract.schemaVersion else {
+            throw RunnerAnalysisError.invalidRequest("Unsupported schema version: \(request.schemaVersion)")
+        }
+        guard request.computeTargets.contains(.local) else {
+            throw RunnerAnalysisError.invalidRequest("Local engine requires compute_targets to contain local.")
+        }
+        guard !request.cameras.isEmpty else {
+            throw RunnerAnalysisError.invalidRequest("At least one camera is required.")
         }
         guard request.cameras.allSatisfy({
             $0.video.sha256.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil

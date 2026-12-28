@@ -142,8 +142,23 @@ class LocalAnalysisEvent {
   final LocalAnalysisFailure? failure;
 }
 
+/// Every camera's file of one take, as [RunnerAnalysis.analyzeCamera] wrote them.
+class LocalTakeParts {
+  const LocalTakeParts({
+    required this.requestId,
+    required this.paths,
+    required this.cameraCount,
+  });
+
+  final String requestId;
+  final List<String> paths;
+  final int cameraCount;
+}
+
 abstract interface class RunnerAnalysisPlatform {
   Stream<LocalAnalysisEvent> analyze(LocalAnalysisRequest request);
+  Stream<LocalAnalysisEvent> analyzeCamera(LocalAnalysisRequest request);
+  Stream<LocalAnalysisEvent> combine(LocalTakeParts take);
   Future<void> cancel();
   Future<void> dispose();
 }
@@ -156,6 +171,17 @@ class RunnerAnalysis {
 
   Stream<LocalAnalysisEvent> analyze(LocalAnalysisRequest request) =>
       _platform.analyze(request);
+
+  /// Analyses the one video of [request], filmed by this phone as one camera of
+  /// a take (its cameraIndex; requestId is the take's). The completed event's
+  /// bundlePath is a file to give to the phone that calls [combine].
+  Stream<LocalAnalysisEvent> analyzeCamera(LocalAnalysisRequest request) =>
+      _platform.analyzeCamera(request);
+
+  /// Finishes a take from every camera's file; the completed event's bundlePath
+  /// is a result bundle, the one [analyze] makes when one phone has all videos.
+  Stream<LocalAnalysisEvent> combine(LocalTakeParts take) =>
+      _platform.combine(take);
 
   Future<void> cancel() => _platform.cancel();
 
@@ -182,7 +208,19 @@ class PigeonRunnerAnalysisPlatform
   var _callbackRegistered = false;
 
   @override
-  Stream<LocalAnalysisEvent> analyze(LocalAnalysisRequest request) {
+  Stream<LocalAnalysisEvent> analyze(LocalAnalysisRequest request) =>
+      _run(() => _hostApi.startAnalysis(_requestMessage(request)));
+
+  @override
+  Stream<LocalAnalysisEvent> analyzeCamera(LocalAnalysisRequest request) =>
+      _run(() => _hostApi.startCameraAnalysis(_requestMessage(request)));
+
+  @override
+  Stream<LocalAnalysisEvent> combine(LocalTakeParts take) =>
+      _run(() => _hostApi.startCombining(
+          take.requestId, take.paths, take.cameraCount));
+
+  Stream<LocalAnalysisEvent> _run(Future<void> Function() start) {
     if (_disposed) {
       throw StateError('RunnerAnalysis has been disposed');
     }
@@ -195,16 +233,16 @@ class PigeonRunnerAnalysisPlatform
     }
     final events = StreamController<LocalAnalysisEvent>.broadcast();
     _events = events;
-    unawaited(_start(request, events));
+    unawaited(_start(start, events));
     return events.stream;
   }
 
   Future<void> _start(
-    LocalAnalysisRequest request,
+    Future<void> Function() start,
     StreamController<LocalAnalysisEvent> events,
   ) async {
     try {
-      await _hostApi.startAnalysis(_requestMessage(request));
+      await start();
     } catch (error) {
       if (!events.isClosed) {
         events.add(LocalAnalysisEvent(

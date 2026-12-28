@@ -37,6 +37,57 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
         request: RunnerAnalysisRequestMessage,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
+        run(trail: Self.breadcrumbs(for: request), completion: completion) { trail in
+            let mapped = try await Self.map(request)
+            mapped.notes.forEach { trail?.mark($0) }
+            let engine = Self.engine(storingIn: mapped.outputDirectory, trail: trail)
+            return (engine, await engine.analyze(mapped.request, comparisonGroupID: mapped.comparisonGroupID))
+        }
+    }
+
+    func startCameraAnalysis(
+        request: RunnerAnalysisRequestMessage,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        run(trail: Self.breadcrumbs(for: request), completion: completion) { trail in
+            let mapped = try await Self.map(request)
+            mapped.notes.forEach { trail?.mark($0) }
+            let engine = Self.engine(storingIn: mapped.outputDirectory, trail: trail)
+            let parts = mapped.outputDirectory.appendingPathComponent("parts", isDirectory: true)
+            return (engine, await engine.analyzeCamera(mapped.request, into: parts))
+        }
+    }
+
+    func startCombining(
+        requestId: String,
+        partPaths: [String?],
+        cameraCount: Int64,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        let trail = Self.breadcrumbs(
+            requestId: requestId,
+            what: "combine parts=\(partPaths.count) cameras=\(cameraCount)"
+        )
+        run(trail: trail, completion: completion) { trail in
+            guard let requestID = UUID(uuidString: requestId) else {
+                throw BridgeError.invalidRequestID(requestId)
+            }
+            let engine = Self.engine(storingIn: try Self.defaultOutputDirectory(), trail: trail)
+            return (engine, await engine.combine(
+                partsAt: partPaths.compactMap { $0 }.map(URL.init(fileURLWithPath:)),
+                requestID: requestID,
+                cameraCount: Int(cameraCount)
+            ))
+        }
+    }
+
+    /// Runs one analysis at a time: `start` makes its engine and event stream, and the events go
+    /// to Flutter until the stream ends. `completion` says whether it started.
+    private func run(
+        trail: AnalysisBreadcrumbs?,
+        completion: @escaping (Result<Void, Error>) -> Void,
+        _ start: @escaping (AnalysisBreadcrumbs?) async throws -> (RunnerAnalysisEngine, AsyncStream<AnalysisEvent>)
+    ) {
         guard analysisTask == nil else {
             completion(.failure(BridgeError.analysisAlreadyRunning))
             return
@@ -45,35 +96,15 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
         analysisTask = Task { [weak self] in
             guard let self else { return }
             await beginBackgroundTask()
-            let breadcrumbs = Self.breadcrumbs(for: request)
             do {
-                let mapped = try await Self.map(request)
-                mapped.notes.forEach { breadcrumbs?.mark($0) }
-                let resultStore = LocalAnalysisResultStore(rootURL: mapped.outputDirectory)
-                let pose3DProcessor: (any Analysis3DProcessing)?
-                if CoreMLMotionAGFormerPredictor.isBundled {
-                    pose3DProcessor = OnDemandMotionAGFormer3DProcessor()
-                } else {
-                    pose3DProcessor = nil
-                }
-                let engine = RunnerAnalysisEngine(
-                    pose2D: RunnerPose2DAdapter(),
-                    pose3D: pose3DProcessor,
-                    storage: resultStore,
-                    breadcrumbs: breadcrumbs
-                )
+                let (engine, stream) = try await start(trail)
                 analysisEngine = engine
                 completion(.success(()))
-
-                let stream = await engine.analyze(
-                    mapped.request,
-                    comparisonGroupID: mapped.comparisonGroupID
-                )
                 for await event in stream {
                     await send(Self.message(event))
                 }
             } catch {
-                breadcrumbs?.mark("request rejected | \(error)")
+                trail?.mark("request rejected | \(error)")
                 completion(.failure(error))
             }
             analysisEngine = nil
@@ -82,16 +113,35 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
         }
     }
 
+    private static func engine(
+        storingIn directory: URL,
+        trail: AnalysisBreadcrumbs?
+    ) -> RunnerAnalysisEngine {
+        RunnerAnalysisEngine(
+            pose2D: RunnerPose2DAdapter(),
+            pose3D: CoreMLMotionAGFormerPredictor.isBundled ? OnDemandMotionAGFormer3DProcessor() : nil,
+            storage: LocalAnalysisResultStore(rootURL: directory),
+            breadcrumbs: trail
+        )
+    }
+
     /// The run's trail at `Documents/analysis_logs/native/<requestId>.log`, the
     /// folder Flutter's `AnalysisJournal` reads, opened with the device and app.
     private static func breadcrumbs(for request: RunnerAnalysisRequestMessage) -> AnalysisBreadcrumbs? {
-        guard UUID(uuidString: request.requestId) != nil,
+        breadcrumbs(
+            requestId: request.requestId,
+            what: "kind=\(request.analysisKind) videos=\(request.videos.count)"
+        )
+    }
+
+    private static func breadcrumbs(requestId: String, what: String) -> AnalysisBreadcrumbs? {
+        guard UUID(uuidString: requestId) != nil,
               let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         else { return nil }
         let trail = AnalysisBreadcrumbs(
             fileURL: documents
                 .appendingPathComponent("analysis_logs/native", isDirectory: true)
-                .appendingPathComponent("\(request.requestId).log")
+                .appendingPathComponent("\(requestId).log")
         )
         var system = utsname()
         uname(&system)
@@ -102,7 +152,7 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
         trail.mark(
-            "start requestId=\(request.requestId) kind=\(request.analysisKind) videos=\(request.videos.count) "
+            "start requestId=\(requestId) \(what) "
                 + "device=\(model) \(ProcessInfo.processInfo.operatingSystemVersionString) app=\(version) (\(build))"
         )
         return trail
@@ -316,16 +366,7 @@ private extension RunnerPosePlugin {
 
         let outputDirectory: URL
         if message.outputDirectoryPath.isEmpty {
-            let applicationSupport = try FileManager.default.url(
-                for: .applicationSupportDirectory,
-                in: .userDomainMask,
-                appropriateFor: nil,
-                create: true
-            )
-            outputDirectory = applicationSupport.appendingPathComponent(
-                "RunnerAnalysisResults",
-                isDirectory: true
-            )
+            outputDirectory = try defaultOutputDirectory()
         } else {
             outputDirectory = URL(fileURLWithPath: message.outputDirectoryPath, isDirectory: true)
         }
@@ -367,6 +408,15 @@ private extension RunnerPosePlugin {
             outputDirectory: outputDirectory,
             notes: notes
         )
+    }
+
+    static func defaultOutputDirectory() throws -> URL {
+        try FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        ).appendingPathComponent("RunnerAnalysisResults", isDirectory: true)
     }
 
     static func mapCalibration(

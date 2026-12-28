@@ -667,7 +667,7 @@ public struct Pose2DFrame: Codable, Sendable, Equatable {
     }
 }
 
-public struct Analysis2DResult: Sendable, Equatable {
+public struct Analysis2DResult: Codable, Sendable, Equatable {
     public var frames: [Pose2DFrame]
     public var durationSeconds: Double
     public var diagnosticsJSON: Data?
@@ -829,7 +829,7 @@ public struct AnalysisAnglesArtifactDocument: Codable, Sendable, Equatable {
     }
 }
 
-public struct Analysis3DResult: Sendable, Equatable {
+public struct Analysis3DResult: Codable, Sendable, Equatable {
     public var frames: [Pose3DFrame]
     public var angles: [AnalysisAngleFrame]
     public var durationSeconds: Double

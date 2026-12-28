@@ -78,12 +78,20 @@ struct PosePipeline {
         var detectionFrames = 0
         var extrapolatedFrames = 0
         var skippedByGate = 0
+        // The runner's box on every frame, known before the first pose; nil: found while reading.
+        var followed: [Int: BBox]?
+        if config.runnerSelection == .wholeTrack {
+            let runner = try await wholeTrack(url: url, ranges: prescanResult.ranges, fps: videoInfo.nominalFPS)
+            for ms in runner.detectMs { timer.record(.detect, ms: ms) }
+            followed = runner.boxes
+        }
 
         // S4/S5 run on the pose worker while this loop reads, detects and crops the next frames
         // (規劃書 §04 管線並行). Only frames the gate releases go in, in frame order, so the window
         // hands them back in the order they are emitted. With `maxInFlight` 1 it waits for every
         // pose as it is submitted, the sequential baseline.
-        var gate = StartEndGate<CroppedFrame>(region: config.regionOfInterest)
+        // A runner followed through the whole video comes out on every frame, past the lines too.
+        var gate = StartEndGate<CroppedFrame>(region: followed == nil ? config.regionOfInterest : nil)
         let poseWorker = PoseWorker(estimator: poseEstimator, decoder: decoder, spec: modelSpec)
         let window = InFlightWindow<FrameTicket, PoseWorker.Output?>(capacity: config.maxInFlight - 1)
 
@@ -138,7 +146,7 @@ struct PosePipeline {
             let warpMs = StageTimer.elapsedMs(since: w0)
             DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp end ms=\(Int(warpMs))")
 
-            if !extrapolated { timer.record(.detect, ms: detectMs) }
+            if followed == nil, !extrapolated { timer.record(.detect, ms: detectMs) }
             timer.record(.warp, ms: warpMs)
 
             // S4 + S5 — pose and decode on the pose worker, once the frame is known to come out.
@@ -244,6 +252,13 @@ struct PosePipeline {
                     ))
                 }
 
+                if let followed {
+                    let box = followed[frame.frameIndex]
+                    if box != nil { detectionFrames += 1 }
+                    try await process(frame, box: box, extrapolated: false, detectMs: 0)
+                    return
+                }
+
                 // S2 — detect, or hold the frame until the next detection. Only a locked runner past
                 // the start line can go without one.
                 if gate.hasStarted, tracker.isLocked, let last = tracker.lastFrame,
@@ -344,6 +359,38 @@ struct PosePipeline {
             runReversed: runReversed
         )
         return Output(report: report, perFrame: rows)
+    }
+
+    /// Detects and tracks everyone in `ranges`, then picks the runner (`RunnerTrackChoice`).
+    private func wholeTrack(
+        url: URL,
+        ranges: [PrescanFilter.FrameRange],
+        fps: Double
+    ) async throws -> (boxes: [Int: BBox], detectMs: [Double]) {
+        let personTracker = ByteTracker()
+        var tracks: RunnerTrackChoice.Tracks = [:]
+        var detectMs: [Double] = []
+        try await VideoFrameReader.forEachFrame(url: url, in: ranges) { frame in
+            try Task.checkCancellation()
+            let started = DispatchTime.now().uptimeNanoseconds
+            let detections = try await detector.detect(frame.pixelBuffer, frameSize: frame.frameSize)
+            detectMs.append(StageTimer.elapsedMs(since: started))
+            let people = personTracker.update(detections.filter { $0.confidence >= config.detectorConf })
+                .map { (id: $0.id, box: $0.box.truncatedToPixels) }
+                .filter { $0.box.height >= config.minBoxHeight }
+            if !people.isEmpty { tracks[frame.frameIndex] = people }
+        }
+        let choice = RunnerTrackChoice(
+            fps: fps,
+            frameCount: ranges.reduce(0) { $0 + $1.numFrames },
+            region: config.regionOfInterest
+        )
+        let boxes = choice.runnerBoxes(in: tracks)
+        DebugLog.mark(
+            "Pipeline: whole tracks of \(Set(tracks.values.joined().map(\.id)).count) people, "
+                + "the runner on \(boxes.count) frames"
+        )
+        return (boxes, detectMs)
     }
 
     // MARK: - small timing helpers

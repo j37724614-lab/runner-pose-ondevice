@@ -45,6 +45,16 @@ public struct PipelineProgress: Sendable {
     }
 }
 
+/// How the runner is told from the other people in the video.
+public enum RunnerSelection: String, Sendable {
+    /// While reading: whoever is nearest the start line, or without lines the tallest person, from
+    /// there to the end line.
+    case fromStartLine
+    /// After tracking everyone through the whole video (`RunnerTrackChoice`), and then on every frame
+    /// where they are tracked, past the end line too. Reads the video twice.
+    case wholeTrack
+}
+
 /// All runtime knobs. Defaults reproduce the desktop `prescan_filter_valid_video.py`
 /// behaviour; the final `detectorModel` / `detectorCadence` are picked after the
 /// §08 先導 sweep in BenchApp.
@@ -96,6 +106,7 @@ public struct Config: Sendable {
     /// Calibration track corridor in oriented source-video pixel coordinates.
     /// Matches Server projection semantics, including start/end roll margins.
     public var regionOfInterest: RunnerRegionOfInterest?
+    public var runnerSelection: RunnerSelection = .fromStartLine
 
     // ---- concurrency / memory ----
     /// Frames between released by the start/end gate and posed: the frame loop reads, detects and

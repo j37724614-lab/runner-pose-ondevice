@@ -15,8 +15,7 @@ PlatformException _createConnectionError(String channelName) {
   );
 }
 
-List<Object?> wrapResponse(
-    {Object? result, PlatformException? error, bool empty = false}) {
+List<Object?> wrapResponse({Object? result, PlatformException? error, bool empty = false}) {
   if (empty) {
     return <Object?>[];
   }
@@ -120,15 +119,11 @@ class RunnerAnalysisCalibrationMessage {
   static RunnerAnalysisCalibrationMessage decode(Object result) {
     result as List<Object?>;
     return RunnerAnalysisCalibrationMessage(
-      startLine:
-          (result[0] as List<Object?>?)?.cast<RunnerAnalysisPointMessage?>(),
-      endLine:
-          (result[1] as List<Object?>?)?.cast<RunnerAnalysisPointMessage?>(),
+      startLine: (result[0] as List<Object?>?)?.cast<RunnerAnalysisPointMessage?>(),
+      endLine: (result[1] as List<Object?>?)?.cast<RunnerAnalysisPointMessage?>(),
       distanceM: result[2] as double?,
-      homographyImagePoints:
-          (result[3] as List<Object?>?)?.cast<RunnerAnalysisPointMessage?>(),
-      homographyWorldPointsM:
-          (result[4] as List<Object?>?)?.cast<RunnerAnalysisPointMessage?>(),
+      homographyImagePoints: (result[3] as List<Object?>?)?.cast<RunnerAnalysisPointMessage?>(),
+      homographyWorldPointsM: (result[4] as List<Object?>?)?.cast<RunnerAnalysisPointMessage?>(),
       roiX: (result[5] as List<Object?>?)?.cast<double?>(),
       roiY: (result[6] as List<Object?>?)?.cast<double?>(),
       imagePointsNormalized: result[7] as bool?,
@@ -274,8 +269,7 @@ class RunnerAnalysisRequestMessage {
       includeOverlays: result[4]! as bool,
       outputDirectoryPath: result[5]! as String,
       kinematicsPolicy: result[6]! as RunnerAnalysisKinematicsPolicyMessage,
-      videos:
-          (result[7] as List<Object?>?)!.cast<RunnerAnalysisVideoMessage?>(),
+      videos: (result[7] as List<Object?>?)!.cast<RunnerAnalysisVideoMessage?>(),
     );
   }
 }
@@ -389,15 +383,15 @@ class _RunnerAnalysisHostApiCodec extends StandardMessageCodec {
   @override
   Object? readValueOfType(int type, ReadBuffer buffer) {
     switch (type) {
-      case 128:
+      case 128: 
         return RunnerAnalysisCalibrationMessage.decode(readValue(buffer)!);
-      case 129:
+      case 129: 
         return RunnerAnalysisKinematicsPolicyMessage.decode(readValue(buffer)!);
-      case 130:
+      case 130: 
         return RunnerAnalysisPointMessage.decode(readValue(buffer)!);
-      case 131:
+      case 131: 
         return RunnerAnalysisRequestMessage.decode(readValue(buffer)!);
-      case 132:
+      case 132: 
         return RunnerAnalysisVideoMessage.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -409,23 +403,18 @@ class RunnerAnalysisHostApi {
   /// Constructor for [RunnerAnalysisHostApi].  The [binaryMessenger] named argument is
   /// available for dependency injection.  If it is left null, the default
   /// BinaryMessenger will be used which routes to the host platform.
-  RunnerAnalysisHostApi(
-      {BinaryMessenger? binaryMessenger, String messageChannelSuffix = ''})
+  RunnerAnalysisHostApi({BinaryMessenger? binaryMessenger, String messageChannelSuffix = ''})
       : __pigeon_binaryMessenger = binaryMessenger,
-        __pigeon_messageChannelSuffix =
-            messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+        __pigeon_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
   final BinaryMessenger? __pigeon_binaryMessenger;
 
-  static const MessageCodec<Object?> pigeonChannelCodec =
-      _RunnerAnalysisHostApiCodec();
+  static const MessageCodec<Object?> pigeonChannelCodec = _RunnerAnalysisHostApiCodec();
 
   final String __pigeon_messageChannelSuffix;
 
   Future<void> startAnalysis(RunnerAnalysisRequestMessage request) async {
-    final String __pigeon_channelName =
-        'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.startAnalysis$__pigeon_messageChannelSuffix';
-    final BasicMessageChannel<Object?> __pigeon_channel =
-        BasicMessageChannel<Object?>(
+    final String __pigeon_channelName = 'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.startAnalysis$__pigeon_messageChannelSuffix';
+    final BasicMessageChannel<Object?> __pigeon_channel = BasicMessageChannel<Object?>(
       __pigeon_channelName,
       pigeonChannelCodec,
       binaryMessenger: __pigeon_binaryMessenger,
@@ -445,11 +434,58 @@ class RunnerAnalysisHostApi {
     }
   }
 
+  /// The part of a take that needs only this phone's video (`videos` has one
+  /// entry, with its index in the take). The completed event's bundlePath is a
+  /// file for the phone that combines the take.
+  Future<void> startCameraAnalysis(RunnerAnalysisRequestMessage request) async {
+    final String __pigeon_channelName = 'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.startCameraAnalysis$__pigeon_messageChannelSuffix';
+    final BasicMessageChannel<Object?> __pigeon_channel = BasicMessageChannel<Object?>(
+      __pigeon_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: __pigeon_binaryMessenger,
+    );
+    final List<Object?>? __pigeon_replyList =
+        await __pigeon_channel.send(<Object?>[request]) as List<Object?>?;
+    if (__pigeon_replyList == null) {
+      throw _createConnectionError(__pigeon_channelName);
+    } else if (__pigeon_replyList.length > 1) {
+      throw PlatformException(
+        code: __pigeon_replyList[0]! as String,
+        message: __pigeon_replyList[1] as String?,
+        details: __pigeon_replyList[2],
+      );
+    } else {
+      return;
+    }
+  }
+
+  /// The rest of the analysis, on every camera's file of take [requestId]. The
+  /// completed event's bundlePath is a result bundle, as from startAnalysis.
+  Future<void> startCombining(String requestId, List<String?> partPaths, int cameraCount) async {
+    final String __pigeon_channelName = 'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.startCombining$__pigeon_messageChannelSuffix';
+    final BasicMessageChannel<Object?> __pigeon_channel = BasicMessageChannel<Object?>(
+      __pigeon_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: __pigeon_binaryMessenger,
+    );
+    final List<Object?>? __pigeon_replyList =
+        await __pigeon_channel.send(<Object?>[requestId, partPaths, cameraCount]) as List<Object?>?;
+    if (__pigeon_replyList == null) {
+      throw _createConnectionError(__pigeon_channelName);
+    } else if (__pigeon_replyList.length > 1) {
+      throw PlatformException(
+        code: __pigeon_replyList[0]! as String,
+        message: __pigeon_replyList[1] as String?,
+        details: __pigeon_replyList[2],
+      );
+    } else {
+      return;
+    }
+  }
+
   Future<void> cancelAnalysis() async {
-    final String __pigeon_channelName =
-        'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.cancelAnalysis$__pigeon_messageChannelSuffix';
-    final BasicMessageChannel<Object?> __pigeon_channel =
-        BasicMessageChannel<Object?>(
+    final String __pigeon_channelName = 'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.cancelAnalysis$__pigeon_messageChannelSuffix';
+    final BasicMessageChannel<Object?> __pigeon_channel = BasicMessageChannel<Object?>(
       __pigeon_channelName,
       pigeonChannelCodec,
       binaryMessenger: __pigeon_binaryMessenger,
@@ -470,10 +506,8 @@ class RunnerAnalysisHostApi {
   }
 
   Future<void> dispose() async {
-    final String __pigeon_channelName =
-        'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.dispose$__pigeon_messageChannelSuffix';
-    final BasicMessageChannel<Object?> __pigeon_channel =
-        BasicMessageChannel<Object?>(
+    final String __pigeon_channelName = 'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.dispose$__pigeon_messageChannelSuffix';
+    final BasicMessageChannel<Object?> __pigeon_channel = BasicMessageChannel<Object?>(
       __pigeon_channelName,
       pigeonChannelCodec,
       binaryMessenger: __pigeon_binaryMessenger,
@@ -496,10 +530,8 @@ class RunnerAnalysisHostApi {
   /// JPEG of the first frame with the video's rotation applied — the frame
   /// Server's upload thumbnail shows — for picking calibration anchors.
   Future<Uint8List> extractFirstFrame(String videoPath) async {
-    final String __pigeon_channelName =
-        'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.extractFirstFrame$__pigeon_messageChannelSuffix';
-    final BasicMessageChannel<Object?> __pigeon_channel =
-        BasicMessageChannel<Object?>(
+    final String __pigeon_channelName = 'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.extractFirstFrame$__pigeon_messageChannelSuffix';
+    final BasicMessageChannel<Object?> __pigeon_channel = BasicMessageChannel<Object?>(
       __pigeon_channelName,
       pigeonChannelCodec,
       binaryMessenger: __pigeon_binaryMessenger,
@@ -543,9 +575,9 @@ class _RunnerAnalysisFlutterApiCodec extends StandardMessageCodec {
   @override
   Object? readValueOfType(int type, ReadBuffer buffer) {
     switch (type) {
-      case 128:
+      case 128: 
         return RunnerAnalysisEventMessage.decode(readValue(buffer)!);
-      case 129:
+      case 129: 
         return RunnerAnalysisFailureMessage.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -554,33 +586,24 @@ class _RunnerAnalysisFlutterApiCodec extends StandardMessageCodec {
 }
 
 abstract class RunnerAnalysisFlutterApi {
-  static const MessageCodec<Object?> pigeonChannelCodec =
-      _RunnerAnalysisFlutterApiCodec();
+  static const MessageCodec<Object?> pigeonChannelCodec = _RunnerAnalysisFlutterApiCodec();
 
   void onEvent(RunnerAnalysisEventMessage event);
 
-  static void setUp(
-    RunnerAnalysisFlutterApi? api, {
-    BinaryMessenger? binaryMessenger,
-    String messageChannelSuffix = '',
-  }) {
-    messageChannelSuffix =
-        messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+  static void setUp(RunnerAnalysisFlutterApi? api, {BinaryMessenger? binaryMessenger, String messageChannelSuffix = '',}) {
+    messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
     {
-      final BasicMessageChannel<Object?> __pigeon_channel = BasicMessageChannel<
-              Object?>(
-          'dev.flutter.pigeon.runner_pose.RunnerAnalysisFlutterApi.onEvent$messageChannelSuffix',
-          pigeonChannelCodec,
+      final BasicMessageChannel<Object?> __pigeon_channel = BasicMessageChannel<Object?>(
+          'dev.flutter.pigeon.runner_pose.RunnerAnalysisFlutterApi.onEvent$messageChannelSuffix', pigeonChannelCodec,
           binaryMessenger: binaryMessenger);
       if (api == null) {
         __pigeon_channel.setMessageHandler(null);
       } else {
         __pigeon_channel.setMessageHandler((Object? message) async {
           assert(message != null,
-              'Argument for dev.flutter.pigeon.runner_pose.RunnerAnalysisFlutterApi.onEvent was null.');
+          'Argument for dev.flutter.pigeon.runner_pose.RunnerAnalysisFlutterApi.onEvent was null.');
           final List<Object?> args = (message as List<Object?>?)!;
-          final RunnerAnalysisEventMessage? arg_event =
-              (args[0] as RunnerAnalysisEventMessage?);
+          final RunnerAnalysisEventMessage? arg_event = (args[0] as RunnerAnalysisEventMessage?);
           assert(arg_event != null,
               'Argument for dev.flutter.pigeon.runner_pose.RunnerAnalysisFlutterApi.onEvent was null, expected non-null RunnerAnalysisEventMessage.');
           try {
@@ -588,9 +611,8 @@ abstract class RunnerAnalysisFlutterApi {
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);
-          } catch (e) {
-            return wrapResponse(
-                error: PlatformException(code: 'error', message: e.toString()));
+          }          catch (e) {
+            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
           }
         });
       }
