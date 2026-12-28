@@ -37,6 +37,8 @@ LongJumpKit 只用 Foundation，不依賴 Core ML 或 AVFoundation，所以：
 - 影片段落是原檔的位元組（`VideoExcerpt`），不重新壓縮。Server 放回原來的位置，解出來的影格編號和像素都和
   完整影片相同。
 - 這只決定送哪一段。犯規和距離用的是 Server 的規則；影片範圍不夠時 Server 不猜，等完整分析。
+- 速度、步幅和角度也不等影片：助跑機的 `CameraPart` 另外帶影片開頭（`videoStart`，約 0.5 MB），Server 用它讀影片尺寸和
+  影格時間。兩台的 `CameraPart` 和落地結果都到齊，Server 就先算全部數值；影片到了再做完整分析，畫回顧影片和檢查圖。
 
 ## 手機上的 2D（2026-12-28）
 

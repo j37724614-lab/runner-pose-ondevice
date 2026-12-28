@@ -143,7 +143,7 @@ public actor RunnerAnalysisEngine {
             var request = request
             request.outputPolicy.includeOverlays = false // as for any take of several cameras
             let detected2D = try await engine.detect2D(request, run: run)
-            if request.analysisKind == .longJump, request.cameras[0].calibration == nil {
+            if Self.isAtPit(request) {
                 Self.handOverLanding(of: detected2D, request: request, into: directory, run: run)
             }
             let stages = try await engine.cameraStages(detected2D, request: request, run: run)
@@ -152,7 +152,8 @@ public actor RunnerAnalysisEngine {
             }
             return try run.stage(.export) {
                 do {
-                    return try CameraPart(request: request, stages: stages).write(into: directory)
+                    let part = CameraPart(request: request, stages: stages, videoStart: Self.videoStart(for: request))
+                    return try part.write(into: directory)
                 } catch {
                     throw RunnerAnalysisError.storageFailed(String(describing: error))
                 }
@@ -244,6 +245,16 @@ public actor RunnerAnalysisEngine {
         guard activeRunID == runID else { return }
         activeTask = nil
         activeRunID = nil
+    }
+
+    private static func isAtPit(_ request: AnalysisRequest) -> Bool {
+        request.analysisKind == .longJump && request.cameras[0].calibration == nil
+    }
+
+    /// nil when Server does not need it or the file cannot be taken apart: it then waits for the video.
+    private static func videoStart(for request: AnalysisRequest) -> VideoExcerpt? {
+        guard request.analysisKind == .longJump, !isAtPit(request) else { return nil }
+        return try? VideoExcerpt(of: RunnerPose2DAdapter.videoURL(from: request.cameras[0].video.uri), frames: 0...0)
     }
 
     /// Only a head start for Server: without it the jump is measured when everything is there.

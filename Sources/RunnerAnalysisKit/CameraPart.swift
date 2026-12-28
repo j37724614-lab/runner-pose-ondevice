@@ -21,10 +21,14 @@ struct CameraPart: Codable, Sendable {
     /// Of this camera only, with its calibration as the user clicked it.
     var request: AnalysisRequest
     var stages: CameraStages
+    /// The first frames of a long jump's runway video. They tell Server its size and frame times, so
+    /// that the numbers need not wait for the whole video. Of the pit, ``LandingPart`` has them.
+    var videoStart: VideoExcerpt?
 
-    init(request: AnalysisRequest, stages: CameraStages) {
+    init(request: AnalysisRequest, stages: CameraStages, videoStart: VideoExcerpt? = nil) {
         self.request = request
         self.stages = stages
+        self.videoStart = videoStart
         self.stages.stored2D.overlayVideoURL = nil // a file of this phone
         self.stages.corrected2D.overlayVideoURL = nil
     }

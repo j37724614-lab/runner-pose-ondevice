@@ -163,16 +163,39 @@ final class CameraPartTests: XCTestCase {
         XCTAssertEqual(URL(fileURLWithPath: path).lastPathComponent, "\(take.uuidString)-landing.json")
         let part = try JSONDecoder().decode(LandingPart.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         XCTAssertEqual(part.frames, SyntheticJump.poses())
+        XCTAssertNil(try videoStart(events)) // the landing has it
 
-        // the camera at the runway sees no landing worth sending
+        // the camera at the runway sees no landing worth sending, but Server needs its frame times
         request.cameras[0].calibration = try twoCameras().cameras[1].calibration
         let runway = await collect(
             await engine(pose2D: JumpPoses()).analyzeCamera(request, into: directory)
         )
         XCTAssertFalse(runway.contains { $0.stage == .sync })
+        XCTAssertEqual(try videoStart(runway), try VideoExcerpt(of: LandingPartTests.video, frames: 0...0))
+
+        // a run is finished by the phones, and a file that is no video does not stop the analysis
+        for (kind, video) in [
+            (AnalysisKind.running, LandingPartTests.video),
+            (.longJump, directory.appendingPathComponent("missing.mov")),
+        ] {
+            request.analysisKind = kind
+            request.cameras[0].video.uri = video.path
+            let events = await collect(await engine().analyzeCamera(request, into: directory))
+            XCTAssertNil(try videoStart(events), "\(kind)")
+        }
     }
 
     // MARK: Helpers
+
+    /// Of the part a finished analysis wrote, under the name Server's utils/room_take.py reads.
+    private func videoStart(_ events: [AnalysisEvent]) throws -> VideoExcerpt? {
+        XCTAssertEqual(events.last?.stage, .completed, "\(String(describing: events.last?.error))")
+        let part = try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(events.last?.message)))
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: part) as? [String: Any])
+        let start = try JSONDecoder().decode(CameraPart.self, from: part).videoStart
+        XCTAssertEqual((json["videoStart"] as? [String: Any])?["fileSize"] as? Int, start?.fileSize)
+        return start
+    }
 
     private func engine(
         store: RecordingStore = RecordingStore(),
