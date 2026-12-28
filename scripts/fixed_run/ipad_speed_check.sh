@@ -8,21 +8,23 @@
 # what the iPad gave before the change (cases/993af419_ipad.json) and writes a summary, which is
 # printed here and kept in ~/fixed_run/ipad_checks/.
 #
-# Settings (environment): DEVICE, VIDEO, OUT, SERVER, PORT, SERVER_VIDEO.
+# Settings: DEVICE, SERVER, PORT, SERVER_VIDEO in local.env (see local.env.example); VIDEO, OUT and
+# WAIT_SECONDS from the environment.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 CASE="$REPO/scripts/fixed_run/cases/993af419_ipad.json"
-DEVICE="${DEVICE:-00008122-001910622279801C}"   # iPad (3)
+LOCAL="$REPO/scripts/fixed_run/local.env"
+[[ -f "$LOCAL" ]] || { echo "Missing $LOCAL: copy local.env.example and fill it in." >&2; exit 1; }
+source "$LOCAL"
 VIDEO="${VIDEO:-$HOME/fixed_run/cam1.mp4}"
 OUT="${OUT:-$HOME/fixed_run/ipad_checks}"
-SERVER="${SERVER:-jeter@140.116.177.158}"
-PORT="${PORT:-9227}"
-SERVER_VIDEO="${SERVER_VIDEO:-/home/jeter/running-analysis-backend/data/run_sessions/a294e593-9e2f-4ce5-b768-1217eb31fd58/993af419-4f4b-436f-b42d-be127c3e9f79/cam1.mp4}"
 APP_ID=com.runneranalysis.BenchApp
 WAIT_SECONDS="${WAIT_SECONDS:-300}"
 
 stop() { echo "停止：$1" >&2; exit 1; }
+
+[[ -n "$DEVICE" ]] || stop "local.env 裡沒有填 DEVICE（iPad 的裝置 ID）"
 
 stamp="$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT" "$(dirname "$VIDEO")"

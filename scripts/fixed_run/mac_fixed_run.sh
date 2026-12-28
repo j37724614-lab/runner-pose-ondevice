@@ -13,17 +13,14 @@
 # 2. copies the bundle to the server (~/fixed_runs/<time>/) and runs compare_with_server.py there:
 #    the backend's own Compare code on the Server session (read only) and this bundle.
 #
-# Settings (environment): CASE, VIDEO, RUNS, SERVER, PORT, SERVER_REPO, SERVER_PYTHON.
+# Settings: CASE, VIDEO, RUNS from the environment; for Compare also SERVER, PORT, SERVER_REPO and
+# SERVER_PYTHON in local.env (see local.env.example).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 CASE="${CASE:-$REPO/scripts/fixed_run/cases/37d03be0.json}"
 VIDEO="${VIDEO:-$HOME/fixed_run/cam1.mp4}"
 RUNS="${RUNS:-$HOME/fixed_run/runs}"
-SERVER="${SERVER:-jeter@140.116.177.158}"
-PORT="${PORT:-9227}"
-SERVER_REPO="${SERVER_REPO:-/home/jeter/runner-pose-ondevice}"
-SERVER_PYTHON="${SERVER_PYTHON:-/home/jeter/.conda/envs/yolo_new/bin/python}"
 COMPARE=1
 EXTRA=()
 while [[ $# -gt 0 ]]; do
@@ -34,6 +31,12 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
+
+if [[ "$COMPARE" == 1 ]]; then
+  LOCAL="$REPO/scripts/fixed_run/local.env"
+  [[ -f "$LOCAL" ]] || { echo "Missing $LOCAL: copy local.env.example and fill it in." >&2; exit 1; }
+  source "$LOCAL"
+fi
 
 if [[ ! -f "$VIDEO" ]]; then
   echo "The fixed video is not at $VIDEO. Copy it once (see scripts/fixed_run/README.md)." >&2

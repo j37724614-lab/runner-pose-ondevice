@@ -8,7 +8,8 @@ import UIKit
 
 /// Public entry point (規劃書 §03 對外 API).
 ///
-/// `actor` → one detector + one pose estimator, ANE access serialised.
+/// `actor` → one detector + one pose estimator, one run at a time. Within a run the two overlap
+/// (`Config.maxInFlight`); neither is ever called concurrently with itself.
 /// `BenchApp` and the `runner_pose` Flutter plugin both consume `poses(for:)`.
 public actor RunnerPoseEngine {
     public private(set) var config: Config

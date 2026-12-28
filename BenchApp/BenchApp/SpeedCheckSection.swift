@@ -5,8 +5,12 @@ import UIKit
 /// the case on the device and starts the check with a launch argument; the button repeats it
 /// without a Mac.
 struct SpeedCheckSection: View {
+    /// The check is running: nothing else may use the models, or its times mean nothing.
+    @Binding var isRunning: Bool
+    /// Something else is using the models.
+    let isBlocked: Bool
+
     @State private var didAutoStart = false
-    @State private var isRunning = false
     @State private var text = ""
 
     private let check = SpeedCheck(folder: .documentsDirectory)
@@ -18,7 +22,7 @@ struct SpeedCheckSection: View {
             } label: {
                 Label(isRunning ? "檢查中…" : "開始速度檢查", systemImage: "stopwatch")
             }
-            .disabled(isRunning || !check.isReady)
+            .disabled(isRunning || isBlocked || !check.isReady)
             .onAppear(perform: runIfLaunchedForIt)
             if !check.isReady {
                 Text("還沒有影片。先在 Mac 上跑 scripts/fixed_run/ipad_speed_check.sh")
@@ -42,7 +46,7 @@ struct SpeedCheckSection: View {
     /// waits for it; a failure is written too.
     @MainActor
     private func run(resultName: String) async {
-        guard !isRunning else { return }
+        guard !isRunning, !isBlocked else { return }
         isRunning = true
         UIApplication.shared.isIdleTimerDisabled = true
         defer {

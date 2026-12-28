@@ -29,24 +29,19 @@ final class InFlightWindow<Ticket, Value: Sendable> {
     /// Jobs submitted and not yet handed back.
     var count: Int { pending.count }
 
-    /// Start `work` for `ticket`. Returns the jobs that had to finish to bring the window back
-    /// within `capacity`, oldest first; often none.
-    func submit(_ ticket: Ticket, _ work: @escaping @Sendable () async throws -> Value) async throws -> [Finished] {
+    /// Start `work` for `ticket`. Returns the oldest job if it had to finish to bring the window
+    /// back within `capacity`.
+    func submit(_ ticket: Ticket, _ work: @escaping @Sendable () async throws -> Value) async throws -> Finished? {
         pending.append((ticket, Task { try await work() }))
-        var finished: [Finished] = []
-        while pending.count > capacity {
-            finished.append(try await takeOldest())
-        }
-        return finished
+        guard pending.count > capacity else { return nil }
+        return try await takeOldest()
     }
 
-    /// Wait for every job still running; all of them, oldest first.
-    func drain() async throws -> [Finished] {
-        var finished: [Finished] = []
-        while !pending.isEmpty {
-            finished.append(try await takeOldest())
-        }
-        return finished
+    /// Wait for the oldest job; `nil` when none is left. A caller with nothing more to submit
+    /// takes the rest one by one, so it already has the ones that finished when a later one fails.
+    func next() async throws -> Finished? {
+        guard !pending.isEmpty else { return nil }
+        return try await takeOldest()
     }
 
     /// For a caller stopping early: wait for every job still running, then hand back, oldest

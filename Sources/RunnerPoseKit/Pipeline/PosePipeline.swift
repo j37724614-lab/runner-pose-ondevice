@@ -10,7 +10,7 @@ import Foundation
 /// pick and the start/end lines all work from boxes), so only the frames `StartEndGate` releases
 /// are posed, and overlapping them changes no output: poses and rows come out in frame order, the
 /// same as with `maxInFlight` 1, which waits for every pose and is the sequential correctness
-/// reference (the "naive" row of the §08 matrix).
+/// reference.
 struct PosePipeline {
     let config: Config
     let detector: PersonDetector
@@ -84,20 +84,19 @@ struct PosePipeline {
         let poseWorker = PoseWorker(estimator: poseEstimator, decoder: decoder, spec: modelSpec)
         let window = InFlightWindow<FrameTicket, PoseWorker.Output?>(capacity: config.maxInFlight - 1)
 
-        /// Emit frames back from the window; one without an output had no runner box.
-        func emit(_ results: [(ticket: FrameTicket, value: PoseWorker.Output?)]) {
-            for (ticket, output) in results {
-                if let output {
-                    timer.record(.poseInference, ms: output.inferenceMs)
-                    timer.record(.postproc, ms: output.postprocMs)
-                    validPoseCount += 1
-                }
-                emittedPoseCount += 1
-                onPose(RunnerPose(frameIndex: ticket.frameIndex, timestamp: ticket.timestamp,
-                                  bbox: ticket.box, joints: output?.joints ?? [], valid: output != nil,
-                                  bboxExtrapolated: ticket.extrapolated))
-                rows.append(row(ticket, output, thermal: thermal))
+        /// Emit a frame back from the window; one without an output had no runner box.
+        func emit(_ finished: (ticket: FrameTicket, value: PoseWorker.Output?)) {
+            let (ticket, output) = finished
+            if let output {
+                timer.record(.poseInference, ms: output.inferenceMs)
+                timer.record(.postproc, ms: output.postprocMs)
+                validPoseCount += 1
             }
+            emittedPoseCount += 1
+            onPose(RunnerPose(frameIndex: ticket.frameIndex, timestamp: ticket.timestamp,
+                              bbox: ticket.box, joints: output?.joints ?? [], valid: output != nil,
+                              bboxExtrapolated: ticket.extrapolated))
+            rows.append(row(ticket, output, thermal: thermal))
         }
 
         config.progressHandler?(.init(
@@ -181,7 +180,7 @@ struct PosePipeline {
                     if gate.hasStarted {
                         let ticket = FrameTicket(frameIndex: frame.frameIndex, timestamp: frame.timestamp, box: nil,
                                                  extrapolated: extrapolated, detectMs: detectMs, warpMs: 0)
-                        emit(try await window.submit(ticket, { nil }))
+                        if let finished = try await window.submit(ticket, { nil }) { emit(finished) }
                     }
                     return
                 }
@@ -216,19 +215,21 @@ struct PosePipeline {
                 )
                 for released in gate.admit(cropped, box: box) {
                     let job = released.job
-                    emit(try await window.submit(released.ticket, { try await poseWorker.pose(job) }))
+                    if let finished = try await window.submit(released.ticket, { try await poseWorker.pose(job) }) {
+                        emit(finished)
+                    }
                 }
                 if gate.hasEnded {
                     tracker.reset()
                     poseCropTracker.reset()
                 }
             }
-            emit(try await window.drain())
+            while let finished = try await window.next() { emit(finished) }
         } catch {
             // The sequential loop had posed and emitted every released frame before the one that
             // failed or was cancelled: finish the frames still in the worker and emit them, so
             // callers see the same poses, and no prediction runs on past this run.
-            emit(await window.settle())
+            for finished in await window.settle() { emit(finished) }
             throw error
         }
 

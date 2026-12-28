@@ -28,6 +28,10 @@ struct SpeedCheck {
         /// Start line top, end line top, end line bottom, start line bottom; 0...1 of the frame.
         var anchors: [[Double]]
         var before: Before
+        /// First and last frame that came out before the change; every one between them did too,
+        /// each with a detected runner.
+        var emitted: [Int]
+        /// The frames between the lines, the only ones whose 2D was recorded.
         var frames: [Frame]
     }
 
@@ -81,8 +85,8 @@ struct SpeedCheck {
                 let (poses, report) = try await analyze(depth: depth, index: runs.count + 1)
                 runs.append(Run(
                     depth: depth, report: report,
-                    beforeDifference: Self.difference(fixed.frames, poses),
-                    firstRunDifference: Self.difference(first, poses)
+                    beforeDifference: Self.differenceFromBefore(fixed, poses),
+                    firstRunDifference: Self.differenceBetweenRuns(first, poses)
                 ))
             }
         }
@@ -101,12 +105,19 @@ struct SpeedCheck {
 
     // MARK: - Comparing 2D
 
-    /// The first frame of `before` that `poses` does not repeat exactly. The case holds the frames
-    /// between the lines, so frames only `poses` has are not a difference.
-    static func difference(_ before: [Case.Frame], _ poses: [RunnerPose]) -> String? {
-        let byFrame = Dictionary(poses.map { ($0.frameIndex, $0) }, uniquingKeysWith: { first, _ in first })
-        for expected in before {
-            guard let pose = byFrame[expected.frame], pose.valid, let box = pose.bbox else {
+    /// The first way `poses` differs from the recorded run: the frames that came out, in order,
+    /// then the box and joints of every frame whose 2D was recorded.
+    static func differenceFromBefore(_ fixed: Case, _ poses: [RunnerPose]) -> String? {
+        let frames = poses.map(\.frameIndex)
+        guard frames == Array(fixed.emitted[0]...fixed.emitted[1]) else {
+            return "輸出的影格不同（\(frames.count) 幀，第 \(frames.first ?? -1)～\(frames.last ?? -1) 幀）"
+        }
+        if let pose = poses.first(where: { !$0.valid || $0.bboxExtrapolated }) {
+            return "第 \(pose.frameIndex) 幀沒有找到人"
+        }
+        let byFrame = Dictionary(uniqueKeysWithValues: poses.map { ($0.frameIndex, $0) })
+        for expected in fixed.frames {
+            guard let pose = byFrame[expected.frame], let box = pose.bbox else {
                 return "第 \(expected.frame) 幀沒有骨架"
             }
             guard [box.x1, box.y1, box.x2, box.y2] == expected.box else {
@@ -121,7 +132,7 @@ struct SpeedCheck {
 
     /// The first place two runs' poses differ. Numbers are compared by their bits, so a joint the
     /// model does not predict (NaN) equals itself.
-    static func difference(_ first: [RunnerPose], _ poses: [RunnerPose]) -> String? {
+    static func differenceBetweenRuns(_ first: [RunnerPose], _ poses: [RunnerPose]) -> String? {
         guard first.map(\.frameIndex) == poses.map(\.frameIndex) else {
             return "輸出的影格不同（\(first.count) 幀和 \(poses.count) 幀）"
         }
@@ -147,7 +158,7 @@ struct SpeedCheck {
         var lines = [
             "速度檢查 \(fixed.name)，\(runs[0].report.conditions.deviceModel)，"
                 + "iOS \(runs[0].report.conditions.osVersion)，\(runs[0].report.conditions.appBuild)",
-            verdict("和修改前的 2D 完全相同（\(fixed.frames.count) 幀）", runs.compactMap(\.beforeDifference)),
+            verdict("和修改前相同：輸出第 \(fixed.emitted[0])～\(fixed.emitted[1]) 幀，其中 \(fixed.frames.count) 幀比對座標", runs.compactMap(\.beforeDifference)),
             verdict("每次跑的 2D 完全相同（\(poseCount) 幀）", runs.compactMap(\.firstRunDifference)),
             "",
             "2D 時間，取中位數（最快～最慢）",

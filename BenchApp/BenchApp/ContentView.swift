@@ -8,15 +8,19 @@ struct ContentView: View {
     @State private var showImporter = false
     @State private var runIndex = 0
     @State private var showResults = false
+    @State private var isCheckingSpeed = false
 
     var body: some View {
         NavigationStack {
             Form {
-                SpeedCheckSection()
-                videoSection
-                knobsSection
-                diagnosticsSection
-                runSection
+                SpeedCheckSection(isRunning: $isCheckingSpeed, isBlocked: runner.isBusy)
+                Group {
+                    videoSection
+                    knobsSection
+                    diagnosticsSection
+                    runSection
+                }
+                .disabled(isCheckingSpeed)
                 if let r = runner.lastReport { ResultCard(report: r) }
                 if let e = runner.errorText {
                     Section { Text(e).font(.caption).foregroundStyle(.red) }

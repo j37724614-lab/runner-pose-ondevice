@@ -80,7 +80,7 @@ struct Options {
     var outputURL: URL
     /// The person detector, as `DetectorModel` raw values name them; the app's default otherwise.
     var detector: DetectorModel?
-    /// Frames between cropped and posed (`Config.maxInFlight`); the app's default otherwise.
+    /// Frames between released by the start/end gate and posed (`Config.maxInFlight`); the app's default otherwise.
     /// 1 is the sequential baseline that pipelined runs are compared against.
     var maxInFlight: Int?
 

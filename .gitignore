@@ -45,6 +45,7 @@ flutter/runner_pose/.symlinks/
 notes/
 .artifact-scratch/
 .ruff_cache/
+scripts/fixed_run/local.env
 
 # ---- os ----
 .DS_Store

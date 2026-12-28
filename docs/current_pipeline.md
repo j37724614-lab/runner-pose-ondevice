@@ -67,7 +67,7 @@
 
 ## S1：VideoFrameReader（幀解碼）
 
-**實作：** `VideoFrameReader.forEachFrame(url:in:_:)` 用 range cursor 在讀取後篩選 source frame。處理完當前幀才讀下一幀。空 ranges 會放行全片，AVAssetReader 目前仍循序解碼整條 track。
+**實作：** `VideoFrameReader.forEachFrame(url:in:_:)` 用 range cursor 在讀取後篩選 source frame。當前幀偵測、裁切後就讀下一幀，不等姿勢模型（`maxInFlight` 設 1 時才等）。空 ranges 會放行全片，AVAssetReader 目前仍循序解碼整條 track。
 
 每次交給下游一筆 `DecodedFrame`。
 ```swift

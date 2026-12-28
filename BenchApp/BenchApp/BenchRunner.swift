@@ -44,6 +44,9 @@ final class BenchRunner: ObservableObject {
 
     @Published private(set) var history: [BenchReport] = BenchResultStore.shared.reports
 
+    /// Anything that uses the models or the encoder, and so slows a timed run beside it.
+    var isBusy: Bool { isRunning || isRunningDummyInput || isExportingVideo || isExportingPrescanVideo }
+
     enum ComputeUnitChoice: String, CaseIterable, Identifiable {
         case cpuAndNeuralEngine, cpuOnly, cpuAndGPU, all
         var id: String { rawValue }

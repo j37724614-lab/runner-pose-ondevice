@@ -13,7 +13,7 @@ final class InFlightWindowTests: XCTestCase {
         for index in 0..<8 {
             // Each job finishes before the one submitted ahead of it.
             let delay = UInt64(8 - index) * 5_000_000
-            for (ticket, value) in try await window.submit(index, {
+            if let (ticket, value) = try await window.submit(index, {
                 try await Task.sleep(nanoseconds: delay)
                 return index * 10
             }) {
@@ -52,7 +52,7 @@ final class InFlightWindowTests: XCTestCase {
         let window = InFlightWindow<Int, Int>(capacity: 0)
         for index in 0..<5 {
             let finished = try await window.submit(index, { index })
-            XCTAssertEqual(finished.map(\.ticket), [index])
+            XCTAssertEqual(finished?.ticket, index)
         }
         let rest = try await window.drain()
         XCTAssertTrue(rest.isEmpty)
@@ -64,8 +64,8 @@ final class InFlightWindowTests: XCTestCase {
         // Both jobs are blocked on the gate; were submit waiting for them, this would never return.
         let first = try await window.submit(0, { await gate.wait(); return 0 })
         let second = try await window.submit(1, { await gate.wait(); return 1 })
-        XCTAssertTrue(first.isEmpty)
-        XCTAssertTrue(second.isEmpty)
+        XCTAssertNil(first)
+        XCTAssertNil(second)
         XCTAssertEqual(window.count, 2)
         await gate.open()
         let finished = try await window.drain()
@@ -102,6 +102,27 @@ final class InFlightWindowTests: XCTestCase {
         XCTAssertEqual(cancelledJobs, 2, "both jobs behind the failure are cancelled and ended")
     }
 
+    /// The last frames of a video: the ones before a failure come back at every capacity.
+    func testJobsFinishedBeforeAFailureAreHandedBackAtEveryCapacity() async throws {
+        struct Failure: Error {}
+        for capacity in [0, 1, 2, 4] {
+            let window = InFlightWindow<Int, Int>(capacity: capacity)
+            var seen: [Int] = []
+            do {
+                for index in 0..<4 {
+                    if let finished = try await window.submit(index, {
+                        if index == 3 { throw Failure() }
+                        return index
+                    }) { seen.append(finished.ticket) }
+                }
+                while let finished = try await window.next() { seen.append(finished.ticket) }
+                XCTFail("the failing job's error should come out")
+            } catch is Failure {
+            }
+            XCTAssertEqual(seen, [0, 1, 2], "capacity \(capacity)")
+        }
+    }
+
     func testSettleWaitsForEveryJobAndKeepsThoseBeforeTheFirstFailure() async throws {
         struct Failure: Error {}
         let gate = Gate()
@@ -123,6 +144,15 @@ final class InFlightWindowTests: XCTestCase {
         let endedJobs = await ended.now
         XCTAssertEqual(endedJobs, 4, "settle returns only after every job has ended")
         XCTAssertEqual(window.count, 0)
+    }
+}
+
+private extension InFlightWindow {
+    /// Every job still in the window, oldest first.
+    func drain() async throws -> [Finished] {
+        var finished: [Finished] = []
+        while let oldest = try await next() { finished.append(oldest) }
+        return finished
     }
 }
 

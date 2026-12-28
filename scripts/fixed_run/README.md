@@ -11,11 +11,14 @@ backend database and the session folder, and writes nothing there).
 
 ## Once, on the Mac
 
-The video is not in the repo. Copy it from the server:
+The repo is public, so the device ID and the server's login and paths are in
+`scripts/fixed_run/local.env`, which git ignores. Copy `local.env.example` to that name and fill it
+in. The video is not in the repo either; copy it from the server:
 
 ```sh
+source scripts/fixed_run/local.env
 mkdir -p ~/fixed_run
-scp -P 9227 jeter@140.116.177.158:/home/jeter/running-analysis-backend/data/run_sessions/a294e593-9e2f-4ce5-b768-1217eb31fd58/37d03be0-9d07-4ebb-8620-b3430e75a21f/cam1.mp4 ~/fixed_run/cam1.mp4
+scp -P "$PORT" "$SERVER:$SERVER_VIDEO" ~/fixed_run/cam1.mp4
 ```
 
 The models must be where the app build finds them: `rtmpose_l_halpe26_mixb.mlpackage` and the
