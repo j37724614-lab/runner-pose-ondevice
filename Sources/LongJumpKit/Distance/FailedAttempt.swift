@@ -4,21 +4,11 @@ import Foundation
 /// check image is not ported).
 public enum FailedAttempt {
 
-    /// failed_attempt.airborne_profile: (longest airborne run in seconds, highest bbox-bottom rise
-    /// in body heights) -- find_flight's test.
+    /// failed_attempt.airborne_profile: (longest run from the feet leaving the ground to landing in
+    /// seconds, highest bbox-bottom rise in body heights) -- measured as find_flight weighs runs.
     public static func airborneProfile(_ track: PoseTrack) -> (longestAirborneS: Double, maxRise: Double) {
-        let rule = FlightRule()
-        let reach = Swift.max(1, PyRound.toInt(rule.groundReachS * track.fps))
-        let bottomY = track.bottomY
-        let heights = track.boxHeights
-        var rise = [Double](repeating: .nan, count: track.count)
-        for index in 0..<rise.count {
-            if let ground = Runs.localGroundY(bottomY, index: index, reach: reach) {
-                rise[index] = (ground - bottomY[index]) / heights[index]
-            }
-        }
-        let runs = Runs.trueRuns(rise.map { $0 > rule.riseRatio }, minLength: 1)
-        let longest = runs.map { $0.count }.max() ?? 0
+        let rise = JumpEventDetection.bottomRise(track)
+        let longest = JumpEventDetection.liftedFlightRuns(track).map { $0.count }.max() ?? 0
         let maxRise = rise.contains(where: { $0.isFinite }) ? NP.nanMax(rise) : 0.0
         return (Double(longest) / track.fps, maxRise)
     }

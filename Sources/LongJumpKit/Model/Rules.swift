@@ -2,10 +2,14 @@
 /// Change them only together with the server (they were tuned on the 27-jump GT).
 
 /// detection.FlightRule: airborne = local ground y2 - y2 > rise_ratio x bbox height, for at
-/// least min_flight_s.
+/// least min_flight_s.  When no run passes, a run above lift_ratio whose part above rise_ratio
+/// lasts min_rise_s counts too, from the feet leaving the ground to landing (a short, flat jump:
+/// 12-23 14:13 and 14:15).
 public struct FlightRule: Sendable, Equatable {
     public var minFlightS = 0.3
     public var riseRatio = 0.15
+    public var liftRatio = 0.03
+    public var minRiseS = 0.1
     public var groundReachS = 1.5
     public init() {}
 }
