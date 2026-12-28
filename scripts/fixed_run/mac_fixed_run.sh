@@ -6,6 +6,8 @@
 #   scripts/fixed_run/mac_fixed_run.sh --no-compare              # run only (no network)
 #   scripts/fixed_run/mac_fixed_run.sh --detector yolo26l_1280   # another person detector
 #   scripts/fixed_run/mac_fixed_run.sh --max-in-flight 1         # sequential 2D, the pipelining reference
+#   scripts/fixed_run/mac_fixed_run.sh --pose-model rtmpose_mobileone_s4_halpe26_r6   # another 2D model
+#   scripts/fixed_run/mac_fixed_run.sh --detect-every 2          # detect every 2nd frame
 #
 # 1. swift run LocalFixedRun: builds the request as the iPad app does, runs RunnerAnalysisEngine
 #    (Mix B 2D, Kalman leg fix, MotionAGFormer 3D, speed, gait), writes the result bundle to
@@ -31,6 +33,8 @@ while [[ $# -gt 0 ]]; do
     --no-compare) COMPARE=0; shift ;;
     --detector) EXTRA+=(--detector "$2"); shift 2 ;;
     --max-in-flight) EXTRA+=(--max-in-flight "$2"); shift 2 ;;
+    --pose-model) EXTRA+=(--pose-model "$2"); shift 2 ;;
+    --detect-every) EXTRA+=(--detect-every "$2"); shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done

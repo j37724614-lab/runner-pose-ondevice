@@ -83,13 +83,17 @@ struct Options {
     /// Frames between cropped and posed (`Config.maxInFlight`); the app's default otherwise.
     /// 1 is the sequential baseline that pipelined runs are compared against.
     var maxInFlight: Int?
+    /// The 2D pose model's spec id; the app's default otherwise.
+    var poseModel: String?
+    /// Detect every N frames (`Config.detectorCadence`); the app's default otherwise.
+    var detectEvery: Int?
 
     static func parse(_ arguments: [String]) throws -> Options {
         var values: [String: String] = [:]
         var index = 1
         while index < arguments.count {
             let key = arguments[index]
-            guard ["--case", "--video", "--out", "--detector", "--max-in-flight"].contains(key), index + 1 < arguments.count else {
+            guard ["--case", "--video", "--out", "--detector", "--max-in-flight", "--pose-model", "--detect-every"].contains(key), index + 1 < arguments.count else {
                 throw FixedRunError(usage)
             }
             values[key] = (arguments[index + 1] as NSString).expandingTildeInPath
@@ -112,17 +116,26 @@ struct Options {
             }
             maxInFlight = value
         }
+        var detectEvery: Int?
+        if let every = values["--detect-every"] {
+            guard let value = Int(every), value >= 1 else {
+                throw FixedRunError("--detect-every takes a whole number of frames, 1 or more")
+            }
+            detectEvery = value
+        }
         return Options(
             caseURL: URL(fileURLWithPath: caseFile),
             videoURL: URL(fileURLWithPath: video),
             outputURL: URL(fileURLWithPath: out, isDirectory: true),
             detector: detector,
-            maxInFlight: maxInFlight
+            maxInFlight: maxInFlight,
+            poseModel: values["--pose-model"],
+            detectEvery: detectEvery
         )
     }
 }
 
-let usage = "usage: LocalFixedRun --case CASE.json --video VIDEO.mp4 --out DIR [--detector yolo26l_1280] [--max-in-flight N]"
+let usage = "usage: LocalFixedRun --case CASE.json --video VIDEO.mp4 --out DIR [--detector yolo26l_1280] [--max-in-flight N] [--pose-model ID] [--detect-every N]"
 
 struct FixedRunError: Error, CustomStringConvertible {
     var description: String
@@ -269,12 +282,13 @@ do {
     print("case \(fixed.name): \(options.videoURL.lastPathComponent) \(video.width)x\(video.height) "
         + "\(format(video.fps, 3)) fps \(video.frameCount) frames, 3D \(CoreMLMotionAGFormerPredictor.isBundled ? "on" : "OFF (model not bundled)")")
 
-    // RunnerPose2DAdapter() is the app's: Server's 2D model with the default detector.
-    var poseConfig = Config()
-    poseConfig.poseModelID = PoseModelCatalog.serverModelID
+    var poseConfig = RunnerPose2DAdapter.appConfig(for: analysisRequest.analysisKind)
+    if let model = options.poseModel { poseConfig.poseModelID = model }
     if let detector = options.detector { poseConfig.detectorModel = detector }
     if let depth = options.maxInFlight { poseConfig.maxInFlight = depth }
-    print("detector \(poseConfig.detectorModel.rawValue), threshold \(poseConfig.detectorConf), "
+    if let every = options.detectEvery { poseConfig.detectorCadence = every }
+    print("pose model \(poseConfig.poseModelID), detector \(poseConfig.detectorModel.rawValue) "
+        + "every \(poseConfig.detectorCadence) frame(s), threshold \(poseConfig.detectorConf), "
         + "frames in flight \(poseConfig.maxInFlight)")
     let engine = RunnerAnalysisEngine(
         pose2D: RunnerPose2DAdapter(config: poseConfig),

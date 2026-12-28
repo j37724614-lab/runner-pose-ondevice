@@ -18,8 +18,8 @@ mkdir -p ~/fixed_run
 scp -P 9227 jeter@140.116.177.158:/home/jeter/running-analysis-backend/data/run_sessions/a294e593-9e2f-4ce5-b768-1217eb31fd58/37d03be0-9d07-4ebb-8620-b3430e75a21f/cam1.mp4 ~/fixed_run/cam1.mp4
 ```
 
-The models must be where the app build finds them: `rtmpose_l_halpe26_mixb.mlpackage` and the
-YOLO26 packages in `Sources/RunnerPoseKit/Resources/`, `MotionAGFormerSmall81.mlpackage` in
+The models must be where the app build finds them: `rtmpose_mobileone_s4_halpe26_r6.mlpackage`,
+`rtmpose_l_halpe26_mixb.mlpackage` and the YOLO26 packages in `Sources/RunnerPoseKit/Resources/`, `MotionAGFormerSmall81.mlpackage` in
 `Sources/RunnerAnalysisKit/Resources/`. Without the 3D package the run says `3D OFF` and skips 3D.
 
 ## Every time
@@ -37,6 +37,15 @@ bundle, `run.log` and `compare.log`; the server keeps its copy in `~/fixed_runs/
 On 2026-12-22 the Mac's 2D (Mac mini, Neural Engine) was identical to iPad (3)'s on all 78 frames
 with joints, so the accuracy numbers stand for the iPad's. The stage times do not: time on the
 iPad.
+
+Since 2026-12-28 a run without options uses the app's running defaults, MobileOne-S4 detecting every
+2nd frame. For numbers to set against older runs, add
+`--pose-model rtmpose_l_halpe26_mixb --detect-every 1`.
+
+`--pose-model ID` and `--detect-every N` run the same analysis with another 2D model or fewer
+detections. `scripts/fixed_run/detect_every_check.sh` runs Mix B and MobileOne-S4 at every frame and
+every 2nd, timed on the iPad (`ipad_model_check.sh`) and analysed in full on the Mac; given a folder
+of videos with their cases it checks those instead of the fixed video.
 
 ## Speed check on the iPad
 
