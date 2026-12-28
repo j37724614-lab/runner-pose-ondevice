@@ -30,6 +30,8 @@ struct PrescanFilter {
         /// Per hit, the tallest qualifying person's projection along the track. Empty without
         /// a start/end region. Feeds `RunDirection`.
         var runnerProjections: [(frame: Int, projection: Double)] = []
+        /// Of every frame, for the passes that read only the ranges.
+        var frameTimes = FrameTimes()
         var keptRatio: Double {
             totalFrames > 0
                 ? Double(ranges.reduce(0) { $0 + $1.numFrames }) / Double(totalFrames)
@@ -77,9 +79,11 @@ struct PrescanFilter {
         var sampled = 0
         var hitFrames: [Int] = []
         var runnerProjections: [(frame: Int, projection: Double)] = []
+        var frameTimes = FrameTimes()
 
         while reader.status == .reading, let sample = output.copyNextSampleBuffer() {
             defer { frameIdx += 1 }
+            frameTimes.append(CMSampleBufferGetPresentationTimeStamp(sample))
             if frameIdx % config.prescanStride != 0 {
                 // cap.grab() equivalent: keep advancing without decoding into a detection.
                 continue
@@ -114,6 +118,7 @@ struct PrescanFilter {
         }
         if reader.status == .failed {
             DebugLog.mark("Prescan: reader failed \(String(describing: reader.error))")
+            throw reader.error ?? RunnerPoseError.videoUnreadable(url)
         }
         reader.cancelReading()
 
@@ -139,7 +144,8 @@ struct PrescanFilter {
             hitCount: hitFrames.count,
             totalFrames: totalFrames,
             elapsed: Date().timeIntervalSince(start),
-            runnerProjections: runnerProjections
+            runnerProjections: runnerProjections,
+            frameTimes: frameTimes
         )
     }
 

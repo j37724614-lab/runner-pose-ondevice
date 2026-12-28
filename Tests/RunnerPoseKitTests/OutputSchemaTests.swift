@@ -16,6 +16,15 @@ final class OutputSchemaTests: XCTestCase {
         XCTAssertEqual(config.detectorCadence, 1)
     }
 
+    func testTheWideDetectorIsForFramesAsWideAsItsInput() {
+        for (width, height) in [(1920, 1080), (1280, 720), (3840, 2160), (640, 384)] {
+            XCTAssertEqual(DetectorModel.forFrames(of: CGSize(width: width, height: height)), .yolo26lWide)
+        }
+        for (width, height) in [(1440, 1080), (1080, 1920), (1080, 1080)] {
+            XCTAssertEqual(DetectorModel.forFrames(of: CGSize(width: width, height: height)), .yolo26l)
+        }
+    }
+
     func testRunnerRegionUsesBoundingBoxGroundPoint() throws {
         let region = RunnerRegionOfInterest(points: [
             RunnerRegionPoint(x: 100, y: 200),

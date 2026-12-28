@@ -6,7 +6,7 @@ README is tracked in git** — the model binaries are `.gitignore`d (規劃書 �
 Populate with:
 
 ```bash
-scripts/fetch_models.sh --scales l    # stage YOLO26L, MobileOne-S4, Mix B and MotionAGFormer
+scripts/fetch_models.sh --scales l    # stage YOLO26L (square and wide input), MobileOne-S4, Mix B and MotionAGFormer
 scripts/fetch_models.sh --scales l x  # include YOLO26X for a BenchApp comparison
 scripts/fetch_models.sh --scales l --no-stage   # only fill ./models/
 ```
@@ -38,6 +38,7 @@ Use `HRNET_RELEASE_TAG` and `MOTIONAGFORMER_RELEASE_TAG` to select asset version
 | `coreml/HRNetRunnerWholeBody23.mlpackage` | [HRNetRunner](../Sources/RunnerPoseKit/PoseModel/HRNet/HRNetRunner.swift) (`resourceName`) — S4 pose | our `runner-analysis-pipeline` (`scripts/tools/convert_hrnet_to_coreml.py`, FP16, iOS 15+) | ~122 MB |
 | `coreml/HRNetRunnerWholeBody23.conversion.json` | contract reference (joint order, I/O shapes) — see `RunnerPose.swift`, `OutputSchemaTests.swift` | same | 1 KB |
 | `yolo/yolo26{n,s,m,l,x}.mlpackage` | `Sources/RunnerPoseKit/Pipeline/PersonDetector.swift` (`YOLO26Detector`: Core ML through Vision, decoded by `YOLOEnd2EndDecoder`) — S0 prescan + S2 gate | [ultralytics/yolo-ios-app v8.3.0 release](https://github.com/ultralytics/yolo-ios-app/releases/tag/v8.3.0), `yolo26<scale>.mlpackage.zip` (COCO detect, INT8, 640, NMS-free) | local package sizes vary by scale; x≈54 MB |
+| `yolo/yolo26l_640x384.mlpackage` | `YOLO26Detector` as `DetectorModel.yolo26lWide` — the app's detector for 16:9 video; `yolo26l` takes every other shape | `scripts/detector/export_yolo26_coreml.py models/yolo/yolo26l.pt --imgsz 640x384 --int8` (INT8 as the release, NMS-free); `fetch_models.sh` stops if it is missing | 25 MB |
 | `yolo/yolo26l_1280.mlpackage` | `YOLO26Detector` as `DetectorModel.yolo26l1280` (not the default) — the input size Server detects at | `scripts/detector/export_yolo26_coreml.py models/yolo/yolo26l.pt --imgsz 1280` (fp16, 1280 x 1280, NMS-free) | 48 MB |
 | `coreml/MotionAGFormerSmall81.mlpackage` | `Sources/RunnerAnalysisKit/Pipeline/MotionAGFormer3DProcessor.swift` — Step 17 3D | small/AP3D conversion, `compute_precision` FP32 (`motionagformer_coreml_spike.py --variant small_ap3d --precision fp32`), `[1,81,17,3]`, runs on CPU only | ~20 MB |
 | `yolo/yolo26{n,s,m,l,x}.pt` | `scripts/parity/make_prescan_reference.py` (Linux tooling, `ultralytics.YOLO`) — **not** an iOS model | ultralytics assets (also mirrored in `runner-analysis-pipeline/models/`) | 5–114 MB |
@@ -51,6 +52,14 @@ The input size matters more than the scale. Session 37d03be0 (runner about 60 x 
 X@640 0.763, L@1280 0.792, X@1280 0.801; frame 86 scored 0.47 / 0.43 / 0.86 / 0.85.
 Those are raw detector boxes. Server's boxes are ByteTrack Kalman boxes; through the same
 tracker (Local's ByteTracker since this note) L@640 reaches 0.887 and L@1280 0.945.
+
+A 16:9 frame is as large in the 640 x 384 input as in the 640 x 640 one, which only pads it more
+(51.9 instead of 86.4 GFLOPs). Both packages, run op by op on Linux over 1641 frames of the Server's
+63 stored cameras (2026-12-28), against Server's boxes: runner missed 82 times by the square one and 77
+by the wide one, mean IoU 0.80 for both on running and on long jump; their boxes differ by 0.1 % of the
+runner's height (median; 99 %: 3 %). With their tracked boxes and the Server's skeletons and rules, 15
+stored jumps measured 0.2 cm apart (median; the most 7.4 cm), and as far from the Server's own result:
+4.5 cm on average with the square one, 5.1 cm with the wide one.
 
 ## Notes
 

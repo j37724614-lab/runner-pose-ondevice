@@ -46,9 +46,12 @@ Since 2026-12-28 a run without options uses the app's running defaults, MobileOn
 `--pose-model rtmpose_l_halpe26_mixb --detect-every 1`.
 
 `--pose-model ID` and `--detect-every N` run the same analysis with another 2D model or fewer
-detections. `scripts/fixed_run/detect_every_check.sh` runs Mix B and MobileOne-S4 at every frame and
-every 2nd, timed on the iPad (`ipad_model_check.sh`) and analysed in full on the Mac; given a folder
-of videos with their cases it checks those instead of the fixed video.
+detections; `--detector yolo26l` with the square detector input, which the app only uses for video
+that is not 16:9. `scripts/fixed_run/detect_every_check.sh` analyses the video in full on the Mac with
+Mix B and MobileOne-S4 at every frame and every 2nd, after timing the 2D stage on the iPad
+(`ipad_model_check.sh`: the app's settings for long jump and for running, each with both detector
+inputs; `ipad_model_check.sh pose-gpu detector-gpu` instead compares both models on the Neural Engine
+with one of them on the GPU); given a folder of videos with their cases it checks those instead of the fixed video.
 
 ## Speed check on the iPad
 

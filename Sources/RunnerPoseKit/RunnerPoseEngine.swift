@@ -54,11 +54,6 @@ public actor RunnerPoseEngine {
         config.maxInFlight = depth
     }
 
-    /// Change how often the next runs detect; the loaded models stay.
-    public func setDetectorCadence(_ cadence: Int) {
-        config.detectorCadence = cadence
-    }
-
     /// Size in pixels of `video`'s decoded frames, the space poses and lines are in.
     public static func frameSize(of video: URL) async throws -> CGSize {
         try await VideoFrameReader.info(for: video).frameSize
@@ -117,6 +112,7 @@ public actor RunnerPoseEngine {
         conditions.poseModelID = modelSpec.id
         conditions.detectorCadence = config.detectorCadence
         conditions.computeUnits = String(describing: config.computeUnits)
+            + (config.detectorComputeUnits.map { ", detector \($0)" } ?? "")
         conditions.maxInFlight = config.maxInFlight
 
         var runConfig = config

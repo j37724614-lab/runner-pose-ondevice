@@ -20,8 +20,11 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
     /// than Mix B on every frame, with steps as close to Server's (three videos S4 was not trained
     /// on, 2026-12-28). Neither change alone is faster. Long jump has not been checked with them and
     /// keeps Server's model on every frame.
+    ///
+    /// The detector is the one for 16:9 video, as phones film; `detector(for:)` checks the video.
     public static func appConfig(for kind: AnalysisKind) -> Config {
         var config = Config()
+        config.detectorModel = .yolo26lWide
         switch kind {
         case .running:
             config.poseModelID = PoseModelCatalog.runningModelID
@@ -30,6 +33,15 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
             config.poseModelID = PoseModelCatalog.serverModelID
         }
         return config
+    }
+
+    /// The detector that fits every video of `request`.
+    public static func detector(for request: AnalysisRequest) async throws -> DetectorModel {
+        for camera in request.cameras {
+            let size = try await RunnerPoseEngine.frameSize(of: videoURL(from: camera.video.uri))
+            guard DetectorModel.forFrames(of: size) == .yolo26lWide else { return .yolo26l }
+        }
+        return .yolo26lWide
     }
 
     public init(config: Config) {
@@ -86,7 +98,8 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
     }
 
     public func process(request: AnalysisRequest) async throws -> Analysis2DResult {
-        let config = self.config ?? Self.appConfig(for: request.analysisKind)
+        var config = self.config ?? Self.appConfig(for: request.analysisKind)
+        if self.config == nil { config.detectorModel = try await Self.detector(for: request) }
         let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
         AnalysisBreadcrumbs.mark(
             "loading 2D models detector=\(config.detectorModel.rawValue) pose=\(config.poseModelID) "
@@ -240,7 +253,7 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
         ])
     }
 
-    private static func videoURL(from uri: String) throws -> URL {
+    static func videoURL(from uri: String) throws -> URL {
         let url: URL
         if let parsed = URL(string: uri), parsed.isFileURL {
             url = parsed

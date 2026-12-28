@@ -5,7 +5,8 @@
 #   scripts/fixed_run/detect_every_check.sh FOLDER     # FOLDER/<name>/{cam1.mp4,case.json,ipad_case.json}
 #
 # For each video:
-# 1. The 2D stage's time on the iPad, if it is connected and unlocked (ipad_model_check.sh).
+# 1. The 2D stage's time on the iPad with the app's settings and both detector inputs, if it is
+#    connected and unlocked (ipad_model_check.sh).
 # 2. The whole Local analysis on this Mac in the four combinations (mac_fixed_run.sh): steps,
 #    stride and angles.
 # The results are copied to the server, in ~/fixed_runs/every2_<time>/.

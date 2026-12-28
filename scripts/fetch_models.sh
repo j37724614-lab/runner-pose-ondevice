@@ -88,6 +88,14 @@ for id in "${POSE_MODELS[@]}"; do
   fi
 done
 
+# ---- the detector for 16:9 video (DetectorModel.yolo26lWide), converted here ----------------
+WIDE_DETECTOR=yolo26l_640x384
+if [[ ! -f "$MODELS_DIR/yolo/$WIDE_DETECTOR.mlpackage/Manifest.json" ]]; then
+  warn "detector missing: $MODELS_DIR/yolo/$WIDE_DETECTOR.mlpackage"
+  warn "Convert it first (scripts/detector/export_yolo26_coreml.py)."
+  exit 1
+fi
+
 # ---- MotionAGFormer small/AP3D, fixed 81-frame Core ML package ------------
 MOTIONAGFORMER_DST="$MODELS_DIR/coreml/MotionAGFormerSmall81.mlpackage"
 motionagformer_ok=0
@@ -169,6 +177,7 @@ if [[ "$STAGE" -eq 1 ]]; then
     src="$MODELS_DIR/yolo/yolo26${s}.mlpackage"
     [[ -d "$src" ]] && cp -R "$src" "$RES_DIR/"
   done
+  cp -R "$MODELS_DIR/yolo/$WIDE_DETECTOR.mlpackage" "$RES_DIR/"
   if [[ -d "$MOTIONAGFORMER_DST" ]]; then
     log "staging MotionAGFormer small/81 into $ANALYSIS_RES_DIR"
     cp -R "$MOTIONAGFORMER_DST" "$ANALYSIS_RES_DIR/MotionAGFormerSmall81.mlpackage"

@@ -154,7 +154,7 @@ final class YOLO26Detector: PersonDetector {
         if let loadTask { return try await loadTask.value }
         let url = modelURL
         let scale = scale
-        let computeUnits = config.computeUnits
+        let computeUnits = config.detectorComputeUnits ?? config.computeUnits
         let confidence = Float(config.detectorConf)
         let task = Task.detached(priority: .userInitiated) { () throws -> Loaded in
             DebugLog.mark("YOLO load: begin")

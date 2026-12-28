@@ -27,6 +27,10 @@ final class RunnerPose2DAdapterTests: XCTestCase {
         XCTAssertEqual(longJump.poseModelID, PoseModelCatalog.serverModelID)
         XCTAssertEqual(longJump.detectorCadence, 1)
 
+        // Both video kinds are filmed 16:9 (`DetectorModel.forFrames`).
+        XCTAssertEqual(running.detectorModel, .yolo26lWide)
+        XCTAssertEqual(longJump.detectorModel, .yolo26lWide)
+
         // Both need Server's leg fix: without it swapped legs reach 3D and gait.
         for config in [running, longJump] {
             let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)

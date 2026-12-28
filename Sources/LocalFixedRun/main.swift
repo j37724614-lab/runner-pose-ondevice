@@ -135,7 +135,7 @@ struct Options {
     }
 }
 
-let usage = "usage: LocalFixedRun --case CASE.json --video VIDEO.mp4 --out DIR [--detector yolo26l_1280] [--max-in-flight N] [--pose-model ID] [--detect-every N]"
+let usage = "usage: LocalFixedRun --case CASE.json --video VIDEO.mp4 --out DIR [--detector yolo26l] [--max-in-flight N] [--pose-model ID] [--detect-every N]"
 
 struct FixedRunError: Error, CustomStringConvertible {
     var description: String
@@ -284,6 +284,7 @@ do {
 
     var poseConfig = RunnerPose2DAdapter.appConfig(for: analysisRequest.analysisKind)
     if let model = options.poseModel { poseConfig.poseModelID = model }
+    poseConfig.detectorModel = try await RunnerPose2DAdapter.detector(for: analysisRequest)
     if let detector = options.detector { poseConfig.detectorModel = detector }
     if let depth = options.maxInFlight { poseConfig.maxInFlight = depth }
     if let every = options.detectEvery { poseConfig.detectorCadence = every }

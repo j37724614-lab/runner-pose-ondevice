@@ -36,6 +36,14 @@ final class YOLOEnd2EndDecoderTests: XCTestCase {
         }
     }
 
+    /// The same mapping for the wide input: `scale_boxes((384, 640), boxes, (1080, 1920))`.
+    func testBoxesOfTheWideInputMapBack() {
+        let wide = YOLOEnd2EndDecoder(modelWidth: 640, modelHeight: 384, confidenceThreshold: 0.45)
+        let rows: [[Float]] = [[100, 150, 300, 350, 0.9, 0], [320.25, 230.5, 333.75, 301.125, 0.9, 0]]
+        let boxes = wide.decode(rows: 2, fields: 6, imageWidth: 1920, imageHeight: 1080) { rows[$0][$1] }
+        XCTAssertEqual(boxes.map { [$0.x1, $0.y1, $0.x2, $0.y2] }, [[300, 414, 900, 1014], [960.75, 655.5, 1001.25, 867.375]])
+    }
+
     func testConfidenceMustBeAboveTheThreshold() {
         let rows: [[Float]] = [
             [100, 150, 300, 500, 0.45, 0],   // at the threshold: skipped, as `conf > threshold`

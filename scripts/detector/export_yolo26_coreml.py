@@ -2,9 +2,12 @@
 
 The bundled yolo26{n,s,m,l,x}.mlpackage are Ultralytics' iOS release: 640 x 640, end-to-end
 ([1, 300, 6] boxes, no NMS), INT8 weights. This writes the same format at another input size,
-with fp16 weights (Server runs fp16), e.g. yolo26l_1280.mlpackage for DetectorModel.yolo26l1280.
+with fp16 weights (Server runs fp16) or, with --int8, compressed as in that release:
 
     python scripts/detector/export_yolo26_coreml.py models/yolo/yolo26l.pt --imgsz 1280
+    python scripts/detector/export_yolo26_coreml.py models/yolo/yolo26l.pt --imgsz 640x384 --int8
+
+for DetectorModel.yolo26l1280 and DetectorModel.yolo26lWide, the app's.
 
 coremltools 9.0 cannot convert under numpy >= 2.3 ("only 0-dimensional arrays can be converted
 to Python scalars"). On 2026-12-22 it ran with numpy 2.2.6, torch 2.7.0, ultralytics 8.4.103,
@@ -21,10 +24,13 @@ from ultralytics import YOLO
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("weights", type=Path)
-    parser.add_argument("--imgsz", type=int, default=1280)
+    parser.add_argument("--imgsz", default="1280", help="side of a square, or WIDTHxHEIGHT")
+    parser.add_argument("--int8", action="store_true")
     args = parser.parse_args()
+    width, _, height = args.imgsz.partition("x")
     exported = Path(YOLO(str(args.weights)).export(
-        format="coreml", imgsz=args.imgsz, half=True, int8=False, nms=False, batch=1, device="cpu",
+        format="coreml", imgsz=[int(height or width), int(width)], half=not args.int8, int8=args.int8,
+        nms=False, batch=1, device="cpu",
     ))
     target = exported.with_name(f"{args.weights.stem}_{args.imgsz}.mlpackage")
     if target.exists():

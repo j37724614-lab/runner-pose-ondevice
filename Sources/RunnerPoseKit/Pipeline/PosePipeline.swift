@@ -81,7 +81,7 @@ struct PosePipeline {
         // The runner's box on every frame, known before the first pose; nil: found while reading.
         var followed: [Int: BBox]?
         if config.runnerSelection == .wholeTrack {
-            let runner = try await wholeTrack(url: url, ranges: prescanResult.ranges, fps: videoInfo.nominalFPS)
+            let runner = try await wholeTrack(url: url, prescan: prescanResult, fps: videoInfo.nominalFPS)
             for ms in runner.detectMs { timer.record(.detect, ms: ms) }
             followed = runner.boxes
         }
@@ -240,7 +240,9 @@ struct PosePipeline {
         ))
 
         do {
-            try await VideoFrameReader.forEachFrame(url: url, in: prescanResult.ranges) { frame in
+            try await VideoFrameReader.forEachFrame(
+                url: url, in: prescanResult.ranges, times: prescanResult.frameTimes
+            ) { frame in
                 try Task.checkCancellation()
                 guard !gate.hasEnded else { return }
                 if emittedPoseCount == 0 || emittedPoseCount % 30 == 0 {
@@ -361,16 +363,16 @@ struct PosePipeline {
         return Output(report: report, perFrame: rows)
     }
 
-    /// Detects and tracks everyone in `ranges`, then picks the runner (`RunnerTrackChoice`).
+    /// Detects and tracks everyone in the prescan's ranges, then picks the runner (`RunnerTrackChoice`).
     private func wholeTrack(
         url: URL,
-        ranges: [PrescanFilter.FrameRange],
+        prescan: PrescanFilter.Result,
         fps: Double
     ) async throws -> (boxes: [Int: BBox], detectMs: [Double]) {
         let personTracker = ByteTracker()
         var tracks: RunnerTrackChoice.Tracks = [:]
         var detectMs: [Double] = []
-        try await VideoFrameReader.forEachFrame(url: url, in: ranges) { frame in
+        try await VideoFrameReader.forEachFrame(url: url, in: prescan.ranges, times: prescan.frameTimes) { frame in
             try Task.checkCancellation()
             let started = DispatchTime.now().uptimeNanoseconds
             let detections = try await detector.detect(frame.pixelBuffer, frameSize: frame.frameSize)
@@ -382,7 +384,7 @@ struct PosePipeline {
         }
         let choice = RunnerTrackChoice(
             fps: fps,
-            frameCount: ranges.reduce(0) { $0 + $1.numFrames },
+            frameCount: prescan.ranges.reduce(0) { $0 + $1.numFrames },
             region: config.regionOfInterest
         )
         let boxes = choice.runnerBoxes(in: tracks)

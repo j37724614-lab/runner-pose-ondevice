@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Test for fetch_models.sh: staging copies only the requested YOLO scale into the package
-# Resources/ and removes stale ones. Runs in a temp copy of the repo layout.
+# Test for fetch_models.sh: staging copies only the requested YOLO scale and the wide detector into
+# the package Resources/ and removes stale ones. Runs in a temp copy of the repo layout.
 #   scripts/test_fetch_models_stage.sh
 set -euo pipefail
 
@@ -16,6 +16,7 @@ mkdir -p \
   "$TEST_ROOT/models/coreml/MotionAGFormerSmall81.mlpackage" \
   "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerLarge243.mlpackage" \
   "$TEST_ROOT/models/yolo/yolo26l.mlpackage" \
+  "$TEST_ROOT/models/yolo/yolo26l_640x384.mlpackage" \
   "$TEST_ROOT/Sources/RunnerPoseKit/Resources/yolo26x.mlpackage" \
 
 cp "$SOURCE_ROOT/scripts/fetch_models.sh" "$TEST_ROOT/scripts/fetch_models.sh"
@@ -27,6 +28,7 @@ printf 'old' > "$TEST_ROOT/Sources/RunnerPoseKit/Resources/HRNetRunnerWholeBody2
 printf 'motion' > "$TEST_ROOT/models/coreml/MotionAGFormerSmall81.mlpackage/model"
 printf 'old' > "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerLarge243.mlpackage/model"
 printf 'large' > "$TEST_ROOT/models/yolo/yolo26l.mlpackage/model"
+printf 'manifest' > "$TEST_ROOT/models/yolo/yolo26l_640x384.mlpackage/Manifest.json"
 printf 'stale' > "$TEST_ROOT/Sources/RunnerPoseKit/Resources/yolo26x.mlpackage/model"
 
 motion_hash="$({
@@ -43,8 +45,8 @@ staged_yolo="$(
     -exec basename {} \; | LC_ALL=C sort | paste -sd ' ' -
 )"
 
-if [[ "$staged_yolo" != "yolo26l.mlpackage" ]]; then
-  printf 'expected only yolo26l.mlpackage; got: %s\n' "${staged_yolo:-(none)}" >&2
+if [[ "$staged_yolo" != "yolo26l.mlpackage yolo26l_640x384.mlpackage" ]]; then
+  printf 'expected only yolo26l.mlpackage and yolo26l_640x384.mlpackage; got: %s\n' "${staged_yolo:-(none)}" >&2
   exit 1
 fi
 
@@ -53,4 +55,4 @@ test -d "$TEST_ROOT/Sources/RunnerPoseKit/Resources/rtmpose_mobileone_s4_halpe26
 test ! -e "$TEST_ROOT/Sources/RunnerPoseKit/Resources/HRNetRunnerWholeBody23.mlpackage"
 test -d "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerSmall81.mlpackage"
 test ! -e "$TEST_ROOT/Sources/RunnerAnalysisKit/Resources/MotionAGFormerLarge243.mlpackage"
-printf 'PASS: model staging contains Mix B, MobileOne-S4 and only the selected YOLO scale, no HRNet and only the small 3D model\n'
+printf 'PASS: model staging contains Mix B, MobileOne-S4, only the selected YOLO scale and the wide detector, no HRNet and only the small 3D model\n'

@@ -98,15 +98,36 @@ enum VideoFrameReader {
     ///
     /// This gives the pipeline strict back-pressure: the next sample is not pulled
     /// until downstream processing has finished with the current `DecodedFrame`.
+    ///
+    /// Only `ranges` are decoded (each from the key frame before it); empty -> the whole video.
+    /// `times` are the prescan's and number the frames. Throws when a frame of a range is missing.
     static func forEachFrame(
         url: URL,
         in ranges: [PrescanFilter.FrameRange],
+        times: FrameTimes,
         _ body: (DecodedFrame) async throws -> Void
     ) async throws {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw RunnerPoseError.noVideoTrack(url)
         }
+        let wanted = ranges.isEmpty ? [0..<times.count] : ranges.map {
+            // a range may end past the last frame: the prescan counts frames from the duration
+            $0.startFrame..<max($0.startFrame, min($0.endFrame + 1, times.count))
+        }
+        for frames in wanted where !frames.isEmpty {
+            try await read(ClosedRange(frames), of: track, in: asset, url: url, times: times, body)
+        }
+    }
+
+    private static func read(
+        _ frames: ClosedRange<Int>,
+        of track: AVAssetTrack,
+        in asset: AVAsset,
+        url: URL,
+        times: FrameTimes,
+        _ body: (DecodedFrame) async throws -> Void
+    ) async throws {
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(
             track: track,
@@ -117,33 +138,37 @@ enum VideoFrameReader {
         )
         output.alwaysCopiesSampleData = false
         reader.add(output)
+        reader.timeRange = times.span(of: frames)
 
         guard reader.startReading() else {
             throw reader.error ?? RunnerPoseError.videoUnreadable(url)
         }
         defer { reader.cancelReading() }
 
-        var rangeIndex = 0
-        var idx = 0
+        var framesRead = 0
         while reader.status == .reading, let sample = output.copyNextSampleBuffer() {
-            defer { idx += 1 }
             try Task.checkCancellation()
-            if !Self.isFrame(idx, in: ranges, rangeIndex: &rangeIndex) { continue }
-            guard let px = CMSampleBufferGetImageBuffer(sample) else { continue }
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+            guard let number = times.number(of: pts), frames.contains(number) else { continue }
+            framesRead += 1
+            guard let px = CMSampleBufferGetImageBuffer(sample) else { continue }
             let frameSize = CGSize(
                 width: CVPixelBufferGetWidth(px),
                 height: CVPixelBufferGetHeight(px)
             )
             try await body(DecodedFrame(
                 pixelBuffer: px,
-                frameIndex: idx,
+                frameIndex: number,
                 timestamp: pts,
                 frameSize: frameSize
             ))
         }
         if reader.status == .failed {
             throw reader.error ?? RunnerPoseError.videoUnreadable(url)
+        }
+        guard framesRead == frames.count else {
+            DebugLog.mark("Reader: \(framesRead) of the \(frames.count) frames from \(frames.lowerBound) on")
+            throw RunnerPoseError.videoUnreadable(url)
         }
     }
 
@@ -152,19 +177,5 @@ enum VideoFrameReader {
         var s = Set<Int>()
         for r in ranges { for f in r.startFrame...r.endFrame { s.insert(f) } }
         return s
-    }
-
-    private static func isFrame(
-        _ frameIndex: Int,
-        in ranges: [PrescanFilter.FrameRange],
-        rangeIndex: inout Int
-    ) -> Bool {
-        guard !ranges.isEmpty else { return true }
-        while rangeIndex < ranges.count, frameIndex > ranges[rangeIndex].endFrame {
-            rangeIndex += 1
-        }
-        guard rangeIndex < ranges.count else { return false }
-        let range = ranges[rangeIndex]
-        return frameIndex >= range.startFrame && frameIndex <= range.endFrame
     }
 }

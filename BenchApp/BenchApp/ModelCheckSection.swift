@@ -17,7 +17,7 @@ struct ModelCheckSection: View {
     var body: some View {
         Section("模型和找人頻率比較") {
             Button {
-                Task { await run(resultStem: "model_check_result") }
+                Task { await run(resultStem: "model_check_result", comparison: .detectorInput) }
             } label: {
                 Label(isRunning ? "比較中…" : "開始比較", systemImage: "square.split.2x1")
             }
@@ -38,13 +38,15 @@ struct ModelCheckSection: View {
         let arguments = ProcessInfo.processInfo.arguments
         guard !didAutoStart, let index = arguments.firstIndex(of: ModelCheck.launchArgument) else { return }
         didAutoStart = true
-        Task { await run(resultStem: arguments.dropFirst(index + 1).first ?? "model_check_result") }
+        let options = Array(arguments.dropFirst(index + 1))
+        let comparison = options.dropFirst().first.flatMap { ModelCheck.Comparison(rawValue: $0) } ?? .detectorInput
+        Task { await run(resultStem: options.first ?? "model_check_result", comparison: comparison) }
     }
 
     /// Runs the check, shows its summary and writes it to Documents/`resultStem`.txt, where the
     /// script waits for it (after the 2D JSON); a failure is written too.
     @MainActor
-    private func run(resultStem: String) async {
+    private func run(resultStem: String, comparison: ModelCheck.Comparison) async {
         guard !isRunning, !isBlocked else { return }
         isRunning = true
         UIApplication.shared.isIdleTimerDisabled = true
@@ -53,7 +55,7 @@ struct ModelCheckSection: View {
             UIApplication.shared.isIdleTimerDisabled = false
         }
         do {
-            text = try await check.run(resultStem: resultStem) { message in
+            text = try await check.run(resultStem: resultStem, comparison: comparison) { message in
                 Task { @MainActor in if isRunning { text = message } }
             }
         } catch {

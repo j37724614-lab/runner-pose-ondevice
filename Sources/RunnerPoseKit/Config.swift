@@ -1,3 +1,4 @@
+import CoreGraphics
 import CoreML
 
 /// Which upstream person detector S0 (prescan) and S2 (per-frame gate) use.
@@ -12,6 +13,9 @@ public enum DetectorModel: String, CaseIterable, Sendable {
     /// YOLO26-L at a 1280 input, as Server detects (Server runs X at 1280); not bundled by
     /// default. scripts/detector/export_yolo26_coreml.py writes it.
     case yolo26l1280 = "yolo26l_1280"
+    /// YOLO26-L at 640 x 384. A 16:9 frame is as large in it as in the 640 x 640 one, which pads it
+    /// to a square: the same boxes for 40 % less work. The same export script writes it.
+    case yolo26lWide = "yolo26l_640x384"
     case visionHuman
 
     /// Resource basename for the `.mlpackage` (nil for `visionHuman`).
@@ -20,6 +24,11 @@ public enum DetectorModel: String, CaseIterable, Sendable {
         case .visionHuman: return nil
         default: return rawValue
         }
+    }
+
+    /// The detector for frames of `size`: the wide input shrinks people in frames narrower than it.
+    public static func forFrames(of size: CGSize) -> DetectorModel {
+        size.width * 384 >= size.height * 640 ? .yolo26lWide : .yolo26l
     }
 }
 
@@ -61,6 +70,8 @@ public enum RunnerSelection: String, Sendable {
 public struct Config: Sendable {
     // ---- Core ML ----
     public var computeUnits: MLComputeUnits = .cpuAndNeuralEngine
+    /// The detector's own processing units, to put the two models on different chips; nil: `computeUnits`.
+    public var detectorComputeUnits: MLComputeUnits?
     public var poseModelID: String = PoseModelCatalog.defaultModelID
 
     // ---- detector (S0 + S2) ----
