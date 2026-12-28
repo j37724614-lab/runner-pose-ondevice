@@ -18,25 +18,17 @@ final class RunnerPose2DAdapterTests: XCTestCase {
         XCTAssertNotEqual(RunnerPose2DAdapter.modelKey(base), RunnerPose2DAdapter.modelKey(otherThreshold))
     }
 
-    func testRunningUsesMobileOneOnEverySecondFrameAndLongJumpKeepsServersModel() throws {
-        let running = RunnerPose2DAdapter.appConfig(for: .running)
-        XCTAssertEqual(running.poseModelID, PoseModelCatalog.runningModelID)
-        XCTAssertEqual(running.detectorCadence, 2)
+    func testTheAppUsesMobileOneWithTheDetectorOnEverySecondFrame() throws {
+        let config = RunnerPose2DAdapter.appConfig()
+        XCTAssertEqual(config.poseModelID, PoseModelCatalog.appModelID)
+        XCTAssertEqual(config.detectorCadence, 2)
+        // Phones film 16:9 (`DetectorModel.forFrames`).
+        XCTAssertEqual(config.detectorModel, .yolo26lWide)
 
-        let longJump = RunnerPose2DAdapter.appConfig(for: .longJump)
-        XCTAssertEqual(longJump.poseModelID, PoseModelCatalog.serverModelID)
-        XCTAssertEqual(longJump.detectorCadence, 1)
-
-        // Both video kinds are filmed 16:9 (`DetectorModel.forFrames`).
-        XCTAssertEqual(running.detectorModel, .yolo26lWide)
-        XCTAssertEqual(longJump.detectorModel, .yolo26lWide)
-
-        // Both need Server's leg fix: without it swapped legs reach 3D and gait.
-        for config in [running, longJump] {
-            let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
-            XCTAssertTrue(spec.legIdentityKalmanEnabled, spec.id)
-            XCTAssertFalse(spec.legIdentityDPEnabled, spec.id)
-        }
+        // Server's leg fix is on: without it swapped legs reach 3D and gait.
+        let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
+        XCTAssertTrue(spec.legIdentityKalmanEnabled)
+        XCTAssertFalse(spec.legIdentityDPEnabled)
     }
 
     func testBuildsRunnerRegionFromCalibrationAnchorLines() throws {

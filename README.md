@@ -22,7 +22,7 @@ swift build
 swift test
 ```
 
-2D 模型：跑步用 MobileOne-S4 並每 2 幀找人，跳遠用 Server 的 RTMPose Mix B；不再打包 HRNet。執行前先把已轉出的 `rtmpose_mobileone_s4_halpe26_r6.mlpackage` 和 `rtmpose_l_halpe26_mixb.mlpackage` 放入 `models/coreml/`。比較偵測器時可指定 `--scales l x`。實機效能使用 [BenchApp](BenchApp/README.md) 的 Release 組態量測。模型資源與來源見[模型說明](models/README.md)。
+2D 模型：跑步和跳遠都用 MobileOne-S4 並每 2 幀找人，Server 的 RTMPose Mix B 留作比較；不再打包 HRNet。執行前先把已轉出的 `rtmpose_mobileone_s4_halpe26_r6.mlpackage` 和 `rtmpose_l_halpe26_mixb.mlpackage` 放入 `models/coreml/`。比較偵測器時可指定 `--scales l x`。實機效能使用 [BenchApp](BenchApp/README.md) 的 Release 組態量測。模型資源與來源見[模型說明](models/README.md)。
 
 ## Linux
 

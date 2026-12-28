@@ -296,11 +296,8 @@ public actor RunnerAnalysisEngine {
         let tracked2D = isLongJump ? detected2D : TrackedStretch.trimmed(detected2D, request: stageRequest)
         // Server's leg fix for models that need it (Mix B) goes to every later stage, while
         // keypoints_2d.json keeps the model's own labels, as Server's does.
-        var corrected2D = LegIdentityKalman.corrected(tracked2D, request: stageRequest)
-        if !isLongJump {
-            // Foot points that jumped for a frame are put back (Local only, not on Server).
-            corrected2D = FootJumpRepair.repaired(corrected2D)
-        }
+        // Then foot points that jumped for a frame are put back (Local only, not on Server).
+        let corrected2D = FootJumpRepair.repaired(LegIdentityKalman.corrected(tracked2D, request: stageRequest))
         var stored2D = tracked2D
         stored2D.legIdentityKalmanCSV = corrected2D.legIdentityKalmanCSV
 

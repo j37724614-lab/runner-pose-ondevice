@@ -55,7 +55,7 @@ final class FootJumpRepairTests: XCTestCase {
     private static let height = 200.0
 
     /// Legs swinging in anti-phase, 2.5 strides a second, 8 m/s.
-    private static func run() -> [Pose2DFrame] {
+    static func run() -> [Pose2DFrame] {
         (0..<30).map { frame in
             let hip = Pose2DJoint(x: 100 + 30 * Double(frame), y: 300, score: 0.9)
             var joints = Array(repeating: hip, count: AnalysisCoordinateSystem.wholeBody23JointOrder.count)

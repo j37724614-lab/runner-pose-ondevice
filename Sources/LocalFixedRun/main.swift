@@ -282,7 +282,7 @@ do {
     print("case \(fixed.name): \(options.videoURL.lastPathComponent) \(video.width)x\(video.height) "
         + "\(format(video.fps, 3)) fps \(video.frameCount) frames, 3D \(CoreMLMotionAGFormerPredictor.isBundled ? "on" : "OFF (model not bundled)")")
 
-    var poseConfig = RunnerPose2DAdapter.appConfig(for: analysisRequest.analysisKind)
+    var poseConfig = RunnerPose2DAdapter.appConfig()
     if let model = options.poseModel { poseConfig.poseModelID = model }
     poseConfig.detectorModel = try await RunnerPose2DAdapter.detector(for: analysisRequest)
     if let detector = options.detector { poseConfig.detectorModel = detector }

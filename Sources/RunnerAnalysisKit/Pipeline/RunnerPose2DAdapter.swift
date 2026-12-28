@@ -6,7 +6,7 @@ import RunnerPoseKit
 /// Step 7 adapter that keeps RunnerPoseKit usable on its own while making its
 /// existing S0-S5 pipeline an implementation detail of RunnerAnalysisEngine.
 public actor RunnerPose2DAdapter: Analysis2DProcessing {
-    /// Nil: the app's configuration for each request's kind.
+    /// Nil: the app's configuration.
     private let config: Config?
 
     public init() {
@@ -16,22 +16,18 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
     /// The 2D models and settings the app analyses with. A build without the model's package
     /// fails with modelResourceMissing instead of quietly using another model.
     ///
-    /// Running: MobileOne-S4 with the detector on every 2nd frame, 12-22 % less 2D time on iPad (3)
+    /// MobileOne-S4 with the detector on every 2nd frame. Running: 12-22 % less 2D time on iPad (3)
     /// than Mix B on every frame, with steps as close to Server's (three videos S4 was not trained
-    /// on, 2026-12-28). Neither change alone is faster. Long jump has not been checked with them and
-    /// keeps Server's model on every frame.
+    /// on, 2026-12-28). Neither change alone is faster. Long jump: take-off and landing as close to
+    /// the 27 labelled jumps as with Mix B, but S4's toe can be 2 cm further back on the board, so a
+    /// foul by less than that may be missed (docs/longjump_on_device.md).
     ///
     /// The detector is the one for 16:9 video, as phones film; `detector(for:)` checks the video.
-    public static func appConfig(for kind: AnalysisKind) -> Config {
+    public static func appConfig() -> Config {
         var config = Config()
         config.detectorModel = .yolo26lWide
-        switch kind {
-        case .running:
-            config.poseModelID = PoseModelCatalog.runningModelID
-            config.detectorCadence = 2
-        case .longJump:
-            config.poseModelID = PoseModelCatalog.serverModelID
-        }
+        config.poseModelID = PoseModelCatalog.appModelID
+        config.detectorCadence = 2
         return config
     }
 
@@ -62,11 +58,11 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
 
     private static let kept = KeptModel<LoadedModels>()
 
-    /// Loads the models a running analysis with `init()` uses, so that the first one after the
-    /// app opens does not wait for them (a long jump loads its own). An analysis that starts before
-    /// this finishes waits for it instead of loading again. Errors are left to that analysis to report.
+    /// Loads the models an analysis with `init()` uses, so that the first one after the app opens
+    /// does not wait for them. An analysis that starts before this finishes waits for it instead of
+    /// loading again. Errors are left to that analysis to report.
     public static func preload() async {
-        _ = try? await models(for: appConfig(for: .running), preloaded: true)
+        _ = try? await models(for: appConfig(), preloaded: true)
     }
 
     private static func models(
@@ -98,7 +94,7 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
     }
 
     public func process(request: AnalysisRequest) async throws -> Analysis2DResult {
-        var config = self.config ?? Self.appConfig(for: request.analysisKind)
+        var config = self.config ?? Self.appConfig()
         if self.config == nil { config.detectorModel = try await Self.detector(for: request) }
         let spec = try PoseModelCatalog.runnableSpec(named: config.poseModelID)
         AnalysisBreadcrumbs.mark(

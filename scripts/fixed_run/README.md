@@ -41,7 +41,7 @@ On 2026-12-22 the Mac's 2D (Mac mini, Neural Engine) was identical to iPad (3)'s
 with joints, so the accuracy numbers stand for the iPad's. The stage times do not: time on the
 iPad.
 
-Since 2026-12-28 a run without options uses the app's running defaults, MobileOne-S4 detecting every
+Since 2026-12-28 a run without options uses the app's defaults, MobileOne-S4 detecting every
 2nd frame. For numbers to set against older runs, add
 `--pose-model rtmpose_l_halpe26_mixb --detect-every 1`.
 
@@ -49,7 +49,7 @@ Since 2026-12-28 a run without options uses the app's running defaults, MobileOn
 detections; `--detector yolo26l` with the square detector input, which the app only uses for video
 that is not 16:9. `scripts/fixed_run/detect_every_check.sh` analyses the video in full on the Mac with
 Mix B and MobileOne-S4 at every frame and every 2nd, after timing the 2D stage on the iPad
-(`ipad_model_check.sh`: the app's settings for long jump and for running, each with both detector
+(`ipad_model_check.sh`: Server's model on every frame and the app's settings, each with both detector
 inputs; `ipad_model_check.sh pose-gpu detector-gpu` instead compares both models on the Neural Engine
 with one of them on the GPU); given a folder of videos with their cases it checks those instead of the fixed video.
 

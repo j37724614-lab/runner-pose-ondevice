@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The app's 2D for long jump and for running, each as it is and with one thing changed, on the iPad.
+# The app's 2D and Server's model on every frame, each as it is and with one thing changed, on the iPad.
 # Start it on the Mac the iPad is connected to; the Mac fetches the S4 and the wide detector packages
 # from the server, builds and installs BenchApp and fetches the result, every analysis runs on the iPad.
 #

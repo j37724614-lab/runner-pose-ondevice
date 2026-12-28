@@ -2,20 +2,20 @@ import CoreML
 import Foundation
 import RunnerPoseKit
 
-/// The app's 2D for long jump (Mix B) and for running (MobileOne-S4, detecting every 2nd frame), each
+/// The app's 2D (MobileOne-S4, detecting every 2nd frame) and Server's model on every frame, each
 /// as it is and with one thing changed (`Comparison`), on this device: how long the 2D stage takes, and
 /// how far each one's 2D is from its reference on the same frames.
 ///
 /// Uses the speed check's fixed video and start/end lines (Documents/speed_check.mp4 and .json, put
 /// there by scripts/fixed_run/ipad_model_check.sh). A case with `"long_jump": true` is analysed as the
-/// app does a jump, with either model: without lines, detecting every frame. Every variant gets its own engine.
+/// app does a jump, with either model: without lines. Every variant gets its own engine.
 /// Rounds rotate the order, so warming up over the check favours none. Each variant's 2D is also
 /// written as JSON, to draw on a computer.
 struct ModelCheck {
     static let launchArgument = "model-check"
-    /// The 2D model and how often to detect: a long jump's, and running's.
+    /// The 2D model and how often to detect: Server's, and the app's.
     private static let settings = [(id: PoseModelCatalog.serverModelID, cadence: 1),
-                                   (id: PoseModelCatalog.runningModelID, cadence: 2)]
+                                   (id: PoseModelCatalog.appModelID, cadence: 2)]
 
     /// What the candidate changes. One per launch: Core ML can abort the whole app while it compiles a
     /// model for the GPU (MotionAGFormer on iPad15,3, 2026-12-21), and nothing can catch that.
@@ -104,8 +104,7 @@ struct ModelCheck {
         })
 
         var models: [Variant] = []
-        // A long jump detects every frame with either model.
-        for (id, cadence) in isLongJump ? Self.settings.map({ (id: $0.id, cadence: 1) }) : Self.settings {
+        for (id, cadence) in Self.settings {
             for isCandidate in [false, true] {
                 let label = comparison.label(isCandidate: isCandidate)
                 progress("載入 \(id)，\(label)")

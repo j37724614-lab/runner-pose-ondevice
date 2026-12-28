@@ -110,7 +110,7 @@ final class CameraPartTests: XCTestCase {
     }
 
     /// Server's rules finish a long jump: it gets every frame the model saw, past the end line too,
-    /// under the model's own left and right and after the leg fix, with the 3D made from the latter.
+    /// under the model's own left and right and after the leg and foot fixes, with the 3D made from the latter.
     func testALongJumpsPartHasEveryFrame() async throws {
         var request = only(0, of: try twoCameras())
         request.analysisKind = .longJump
@@ -122,7 +122,7 @@ final class CameraPartTests: XCTestCase {
         let stages = try CameraPart.read(from: part).stages
         let detected = try await StoredPoses().process(request: request)
         XCTAssertEqual(stages.stored2D.frames, detected.frames)
-        let corrected = LegIdentityKalman.corrected(detected, request: request)
+        let corrected = FootJumpRepair.repaired(LegIdentityKalman.corrected(detected, request: request))
         XCTAssertNotEqual(corrected.frames, detected.frames)
         XCTAssertEqual(stages.corrected2D.frames, corrected.frames)
         let expected3D = try await PoseDerived3D().process(

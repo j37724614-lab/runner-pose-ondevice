@@ -77,7 +77,7 @@ package_sha256() {
 
 mkdir -p "$MODELS_DIR/coreml" "$MODELS_DIR/yolo"
 
-# ---- 2D pose models (PoseModels/<id>.json): MobileOne-S4 for running, Mix B for long jump --
+# ---- 2D pose models (PoseModels/<id>.json): MobileOne-S4, Mix B to compare with ------
 POSE_MODELS=(rtmpose_mobileone_s4_halpe26_r6 rtmpose_l_halpe26_mixb)
 for id in "${POSE_MODELS[@]}"; do
   src="$MODELS_DIR/coreml/$id.mlpackage"

@@ -148,6 +148,26 @@ final class RunnerAnalysisEngineTests: XCTestCase {
         )
     }
 
+    /// Server's rules read the joints as the model found them; 3D and angles get them repaired.
+    func testFootJumpsOfALongJumpAreRepairedForThe3DStageOnly() async throws {
+        let ankle = ServerAlignedGaitProcessor.JointIndex.leftAnkle
+        var frames = FootJumpRepairTests.run()
+        let there = frames[3].joints[ankle].y
+        frames[3].joints[ankle].y = frames[3].joints[ServerAlignedGaitProcessor.JointIndex.leftKnee].y
+        let store = MemoryStore()
+        let pose3D = Recording3DProcessor()
+        let engine = RunnerAnalysisEngine(
+            pose2D: ImmediateProcessor(frames: frames), pose3D: pose3D, storage: store, clock: FixedClock()
+        )
+
+        _ = await collect(await engine.analyze(makeRequest(.longJump)))
+
+        let seen = await pose3D.frames
+        XCTAssertEqual(try XCTUnwrap(seen.dropFirst(3).first).joints[ankle].y, there, accuracy: 10)
+        let stored = await store.pose2D
+        XCTAssertEqual(stored?.frames, frames)
+    }
+
     func testManifestRecordsModelsFrom2DAnd3DResults() async throws {
         let store = MemoryStore()
         let engine = RunnerAnalysisEngine(
@@ -176,10 +196,10 @@ private let motionModel = AnalysisModelDescriptor(
     computeUnits: "all"
 )
 
-private func makeRequest() -> AnalysisRequest {
+private func makeRequest(_ kind: AnalysisKind = .running) -> AnalysisRequest {
     AnalysisRequest(
         requestID: UUID(uuidString: "11111111-1111-1111-1111-111111111111")!,
-        analysisKind: .running,
+        analysisKind: kind,
         cameras: [
             AnalysisCamera(
                 cameraIndex: 0,
@@ -211,9 +231,10 @@ private struct MarkingProcessor: Analysis2DProcessing {
 }
 
 private struct ImmediateProcessor: Analysis2DProcessing {
+    var frames: [Pose2DFrame] = []
     var models: [AnalysisModelDescriptor] = []
     func process(request: AnalysisRequest) async throws -> Analysis2DResult {
-        Analysis2DResult(frames: [], durationSeconds: 0, models: models)
+        Analysis2DResult(frames: frames, durationSeconds: 0, models: models)
     }
 }
 
@@ -228,6 +249,15 @@ private struct Immediate3DProcessor: Analysis3DProcessing {
     var models: [AnalysisModelDescriptor] = []
     func process(pose2D: Analysis2DResult, request: AnalysisRequest) async throws -> Analysis3DResult {
         Analysis3DResult(frames: [], angles: [], durationSeconds: 1.5, models: models)
+    }
+}
+
+private actor Recording3DProcessor: Analysis3DProcessing {
+    private(set) var frames: [Pose2DFrame] = []
+
+    func process(pose2D: Analysis2DResult, request: AnalysisRequest) async throws -> Analysis3DResult {
+        frames = pose2D.frames
+        return Analysis3DResult(frames: [], angles: [], durationSeconds: 0)
     }
 }
 
@@ -247,6 +277,7 @@ private actor SuspendedProcessor: Analysis2DProcessing {
 
 private actor MemoryStore: AnalysisResultStoring {
     private(set) var manifest: AnalysisResultManifest?
+    private(set) var pose2D: Analysis2DResult?
     private(set) var pose3D: Analysis3DResult?
     private(set) var kinematics: AnalysisKinematicsResult?
 
@@ -259,6 +290,7 @@ private actor MemoryStore: AnalysisResultStoring {
         resourceSampler: AnalysisResourceSampler?
     ) async throws -> StoredAnalysisResult {
         self.manifest = manifest
+        self.pose2D = pose2D
         self.pose3D = pose3D
         self.kinematics = kinematics
         return StoredAnalysisResult(

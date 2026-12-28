@@ -1,6 +1,6 @@
 # Runner Pose On-Device Pipeline — Data Flow
 
-> 本頁 S3–S5 的 HRNet 圖例保留作基準。App 的跑步分析用 MobileOne-S4、每 2 幀找人，跳遠用 Mix B、每幀找人（`RunnerPose2DAdapter.appConfig`）；兩個模型都是 288×384 RGB、SimCC 解碼及 Halpe26 → WholeBody23 映射。模型比較與實機驗收方式見 [Mix B 指南](../scripts/pose_models/README.md#正式伺服器-mix-b)。
+> 本頁 S3–S5 的 HRNet 圖例保留作基準。App 的跑步和跳遠都用 MobileOne-S4、每 2 幀找人（`RunnerPose2DAdapter.appConfig`）；Mix B 是 Server 的模型，留作比較。兩個模型都是 288×384 RGB、SimCC 解碼及 Halpe26 → WholeBody23 映射。模型比較與實機驗收方式見 [Mix B 指南](../scripts/pose_models/README.md#正式伺服器-mix-b)。
 
 ## 概覽
 
@@ -99,6 +99,10 @@ if gate.hasStarted, tracker.isLocked, let last = tracker.lastFrame,
 - 沒偵測的幀先保留（最多 `detectorCadence - 1` 張原始影格），下一次偵測到同一位跑者時，bbox 取前後兩次的內插（`BBoxTracker`），`bboxExtrapolated` 為 `true`。
 - 下一次沒偵測到同一位跑者，或影片結束時，追蹤器退回保留前的狀態，把保留的幀補偵測一次，等同每幀偵測。
 - 骨架模型每幀都跑。
+
+**跳遠（`runnerSelection = .wholeTrack`，`WholeTrackPass.swift`）：** 沙坑機沒有起跑線，旁邊又常有教練和裁判，要看完整段影片
+才知道誰是跑者。所以邊讀邊追蹤畫面上的每一個人，同時先算「到目前為止移動最遠的人」的骨架；看完後由 `RunnerTrackChoice`
+選出跑者，猜錯的影格才重讀。結果和「先追蹤整段、再讀一次算骨架」相同。隔幀找人時，要前後兩次偵測到的是同一批人才內插，否則補偵測。
 
 **`pickRunner` 篩選條件（兩者皆需滿足）：**
 1. `confidence >= detectorConf`（0.45）

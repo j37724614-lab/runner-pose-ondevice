@@ -7,8 +7,8 @@ public enum PoseModelCatalog {
     public static let defaultModelID = "hrnet_w48_wholebody23"
     /// The 2D checkpoint selected by the Server upload workflow.
     public static let serverModelID = "rtmpose_l_halpe26_mixb"
-    /// The app's 2D model for running: MobileOne-S4, distilled from Server's model.
-    public static let runningModelID = "rtmpose_mobileone_s4_halpe26_r6"
+    /// The app's 2D model: MobileOne-S4, distilled from Server's model.
+    public static let appModelID = "rtmpose_mobileone_s4_halpe26_r6"
     static let directory = "PoseModels"
 
     /// Every valid bundled spec.
@@ -64,7 +64,7 @@ public enum PoseModelCatalog {
             let nested = (bundle.urls(forResourcesWithExtension: "json", subdirectory: directory) ?? [])
                 .map { $0 as URL }
             // CocoaPods may copy individually matched JSON files to the bundle root.
-            let flat = [defaultModelID, serverModelID, runningModelID].compactMap {
+            let flat = [defaultModelID, serverModelID, appModelID].compactMap {
                 bundle.url(forResource: $0, withExtension: "json")
             }
             return nested + flat
