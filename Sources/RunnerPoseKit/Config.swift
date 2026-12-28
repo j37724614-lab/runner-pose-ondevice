@@ -60,7 +60,7 @@ public enum RunnerSelection: String, Sendable {
     /// there to the end line.
     case fromStartLine
     /// After tracking everyone through the whole video (`RunnerTrackChoice`), and then on every frame
-    /// where they are tracked, past the end line too. Reads the video twice.
+    /// where they are tracked, past the end line too (`WholeTrackPass`).
     case wholeTrack
 }
 

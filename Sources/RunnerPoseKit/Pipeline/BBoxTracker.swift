@@ -30,14 +30,18 @@ struct BBoxTracker {
     /// linear in time. On 15 running videos detected every 2nd frame it overlapped the frame's own
     /// detection by 93 % (2026-12-28).
     func between(frame: Int, next: (frame: Int, box: BBox)) -> BBox? {
-        guard let a = lastBox, let lastFrame, lastFrame < next.frame else { return nil }
-        let t = Double(frame - lastFrame) / Double(next.frame - lastFrame)
+        guard let lastBox, let lastFrame, lastFrame < next.frame else { return nil }
+        return Self.between((lastFrame, lastBox), next, at: frame)
+    }
+
+    static func between(_ a: (frame: Int, box: BBox), _ b: (frame: Int, box: BBox), at frame: Int) -> BBox {
+        let t = Double(frame - a.frame) / Double(b.frame - a.frame)
         func line(_ a: Double, _ b: Double) -> Double { a + (b - a) * t }
         return BBox(
-            x1: line(a.x1, next.box.x1),
-            y1: line(a.y1, next.box.y1),
-            x2: line(a.x2, next.box.x2),
-            y2: line(a.y2, next.box.y2)
+            x1: line(a.box.x1, b.box.x1),
+            y1: line(a.box.y1, b.box.y1),
+            x2: line(a.box.x2, b.box.x2),
+            y2: line(a.box.y2, b.box.y2)
         )
     }
 }

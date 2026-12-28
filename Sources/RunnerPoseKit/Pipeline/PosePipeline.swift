@@ -78,20 +78,12 @@ struct PosePipeline {
         var detectionFrames = 0
         var extrapolatedFrames = 0
         var skippedByGate = 0
-        // The runner's box on every frame, known before the first pose; nil: found while reading.
-        var followed: [Int: BBox]?
-        if config.runnerSelection == .wholeTrack {
-            let runner = try await wholeTrack(url: url, prescan: prescanResult, fps: videoInfo.nominalFPS)
-            for ms in runner.detectMs { timer.record(.detect, ms: ms) }
-            followed = runner.boxes
-        }
 
         // S4/S5 run on the pose worker while this loop reads, detects and crops the next frames
         // (規劃書 §04 管線並行). Only frames the gate releases go in, in frame order, so the window
         // hands them back in the order they are emitted. With `maxInFlight` 1 it waits for every
         // pose as it is submitted, the sequential baseline.
-        // A runner followed through the whole video comes out on every frame, past the lines too.
-        var gate = StartEndGate<CroppedFrame>(region: followed == nil ? config.regionOfInterest : nil)
+        var gate = StartEndGate<CroppedFrame>(region: config.regionOfInterest)
         let poseWorker = PoseWorker(estimator: poseEstimator, decoder: decoder, spec: modelSpec)
         let window = InFlightWindow<FrameTicket, PoseWorker.Output?>(capacity: config.maxInFlight - 1)
 
@@ -146,7 +138,7 @@ struct PosePipeline {
             let warpMs = StageTimer.elapsedMs(since: w0)
             DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp end ms=\(Int(warpMs))")
 
-            if followed == nil, !extrapolated { timer.record(.detect, ms: detectMs) }
+            if !extrapolated { timer.record(.detect, ms: detectMs) }
             timer.record(.warp, ms: warpMs)
 
             // S4 + S5 — pose and decode on the pose worker, once the frame is known to come out.
@@ -239,58 +231,74 @@ struct PosePipeline {
             message: "Processing \(prescanResult.ranges.reduce(0) { $0 + $1.numFrames }) kept frames"
         ))
 
+        func reportProgress(_ frame: Int) {
+            config.progressHandler?(.init(
+                stage: .processing,
+                currentFrame: frame,
+                totalFrames: prescanResult.totalFrames,
+                message: "Processing frame \(frame)"
+            ))
+        }
+
         do {
-            try await VideoFrameReader.forEachFrame(
-                url: url, in: prescanResult.ranges, times: prescanResult.frameTimes
-            ) { frame in
-                try Task.checkCancellation()
-                guard !gate.hasEnded else { return }
-                if emittedPoseCount == 0 || emittedPoseCount % 30 == 0 {
-                    config.progressHandler?(.init(
-                        stage: .processing,
-                        currentFrame: frame.frameIndex,
-                        totalFrames: prescanResult.totalFrames,
-                        message: "Processing frame \(frame.frameIndex)"
-                    ))
-                }
-
-                if let followed {
-                    let box = followed[frame.frameIndex]
-                    if box != nil { detectionFrames += 1 }
-                    try await process(frame, box: box, extrapolated: false, detectMs: 0)
-                    return
-                }
-
-                // S2 — detect, or hold the frame until the next detection. Only a locked runner past
-                // the start line can go without one.
-                if gate.hasStarted, tracker.isLocked, let last = tracker.lastFrame,
-                   frame.frameIndex - last < detectionGap {
-                    if held.isEmpty { trackerBeforeHeld = personTracker.copy() }
-                    personTracker.advance()
-                    held.append(frame)
-                    return
-                }
-
-                let (dets, detectMs) = try await detect(frame)
-                var runner = pickRunner(dets, frameSize: frame.frameSize)
-                if !held.isEmpty {
-                    if let runner, isSameRunner(runner, in: frame) {
-                        for skipped in held {
-                            let box = tracker.between(frame: skipped.frameIndex, next: (frame.frameIndex, runner.detection.box))
-                            extrapolatedFrames += 1
-                            try await process(skipped, box: box, extrapolated: true, detectMs: 0)
-                        }
-                        held.removeAll()
-                        trackerBeforeHeld = nil
+            if config.runnerSelection == .wholeTrack {
+                let pass = WholeTrackPass(
+                    config: config, detector: detector, cropWarp: cropWarp, poseWorker: poseWorker,
+                    smoothsCrop: modelSpec.output.kind != .simcc
+                )
+                let whole = try await pass.run(
+                    url: url, prescan: prescanResult, fps: videoInfo.nominalFPS, onFrame: reportProgress
+                )
+                for ms in whole.detectMs { timer.record(.detect, ms: ms) }
+                // Every frame comes out, past the lines too.
+                for finished in whole.frames {
+                    if finished.ticket.box == nil {
+                        skippedByGate += 1
                     } else {
-                        try await detectHeld()
-                        runner = pickRunner(dets, frameSize: frame.frameSize)
+                        timer.record(.warp, ms: finished.ticket.warpMs)
+                        if finished.ticket.extrapolated { extrapolatedFrames += 1 } else { detectionFrames += 1 }
                     }
+                    emit(finished)
                 }
-                try await settle(frame, runner: runner, detectMs: detectMs)
+            } else {
+                try await VideoFrameReader.forEachFrame(
+                    url: url, in: prescanResult.ranges, times: prescanResult.frameTimes
+                ) { frame in
+                    try Task.checkCancellation()
+                    guard !gate.hasEnded else { return }
+                    if emittedPoseCount == 0 || emittedPoseCount % 30 == 0 { reportProgress(frame.frameIndex) }
+
+                    // S2 — detect, or hold the frame until the next detection. Only a locked runner past
+                    // the start line can go without one.
+                    if gate.hasStarted, tracker.isLocked, let last = tracker.lastFrame,
+                       frame.frameIndex - last < detectionGap {
+                        if held.isEmpty { trackerBeforeHeld = personTracker.copy() }
+                        personTracker.advance()
+                        held.append(frame)
+                        return
+                    }
+
+                    let (dets, detectMs) = try await detect(frame)
+                    var runner = pickRunner(dets, frameSize: frame.frameSize)
+                    if !held.isEmpty {
+                        if let runner, isSameRunner(runner, in: frame) {
+                            for skipped in held {
+                                let box = tracker.between(frame: skipped.frameIndex, next: (frame.frameIndex, runner.detection.box))
+                                extrapolatedFrames += 1
+                                try await process(skipped, box: box, extrapolated: true, detectMs: 0)
+                            }
+                            held.removeAll()
+                            trackerBeforeHeld = nil
+                        } else {
+                            try await detectHeld()
+                            runner = pickRunner(dets, frameSize: frame.frameSize)
+                        }
+                    }
+                    try await settle(frame, runner: runner, detectMs: detectMs)
+                }
+                try await detectHeld()
+                while let finished = try await window.next() { emit(finished) }
             }
-            try await detectHeld()
-            while let finished = try await window.next() { emit(finished) }
         } catch {
             // The sequential loop had posed and emitted every released frame before the one that
             // failed or was cancelled: finish the frames still in the worker and emit them, so
@@ -363,38 +371,6 @@ struct PosePipeline {
         return Output(report: report, perFrame: rows)
     }
 
-    /// Detects and tracks everyone in the prescan's ranges, then picks the runner (`RunnerTrackChoice`).
-    private func wholeTrack(
-        url: URL,
-        prescan: PrescanFilter.Result,
-        fps: Double
-    ) async throws -> (boxes: [Int: BBox], detectMs: [Double]) {
-        let personTracker = ByteTracker()
-        var tracks: RunnerTrackChoice.Tracks = [:]
-        var detectMs: [Double] = []
-        try await VideoFrameReader.forEachFrame(url: url, in: prescan.ranges, times: prescan.frameTimes) { frame in
-            try Task.checkCancellation()
-            let started = DispatchTime.now().uptimeNanoseconds
-            let detections = try await detector.detect(frame.pixelBuffer, frameSize: frame.frameSize)
-            detectMs.append(StageTimer.elapsedMs(since: started))
-            let people = personTracker.update(detections.filter { $0.confidence >= config.detectorConf })
-                .map { (id: $0.id, box: $0.box.truncatedToPixels) }
-                .filter { $0.box.height >= config.minBoxHeight }
-            if !people.isEmpty { tracks[frame.frameIndex] = people }
-        }
-        let choice = RunnerTrackChoice(
-            fps: fps,
-            frameCount: prescan.ranges.reduce(0) { $0 + $1.numFrames },
-            region: config.regionOfInterest
-        )
-        let boxes = choice.runnerBoxes(in: tracks)
-        DebugLog.mark(
-            "Pipeline: whole tracks of \(Set(tracks.values.joined().map(\.id)).count) people, "
-                + "the runner on \(boxes.count) frames"
-        )
-        return (boxes, detectMs)
-    }
-
     // MARK: - small timing helpers
 
     private func row(_ ticket: FrameTicket, _ output: PoseWorker.Output?, thermal: ThermalSampler) -> PerFrameRow {
@@ -415,7 +391,7 @@ struct PosePipeline {
 }
 
 /// What the frame loop knew about a frame when it was done with it.
-private struct FrameTicket {
+struct FrameTicket {
     var frameIndex: Int
     var timestamp: CMTime
     /// `nil` when no runner was found.
