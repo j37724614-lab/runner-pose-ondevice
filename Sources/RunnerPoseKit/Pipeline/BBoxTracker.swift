@@ -1,49 +1,43 @@
 import Foundation
 
-/// Constant-velocity bbox extrapolation for the frames between detections (S2).
-///
-/// The runner moves smoothly and roughly linearly across a 5-frame gap, so linear
-/// extrapolation of the box centre + size is enough for the baseline. If the §07
-/// cadence sweep shows drift on curves / acceleration, swap this for a Kalman filter
-/// (規劃書 §07 / §12) — the `Config.detectorCadence` knob and this type are the seam.
+/// The runner's last detected box, and the box in the frames between two detections (S2,
+/// `Config.detectorCadence`).
 struct BBoxTracker {
-    private var last: (frame: Int, box: BBox)?
-    private var prev: (frame: Int, box: BBox)?
-    /// Frames since the last *fresh detection*.
-    private(set) var coastedFrames = 0
+    /// Detections in a row before frames may go without one. The person tracker needs a few to
+    /// learn a new runner's speed: skipping from the third on lost a runner who had just come into
+    /// view, and in one video moved on to a bystander.
+    static let detectionsToLock = 5
+
+    private(set) var lastBox: BBox?
+    private(set) var lastFrame: Int?
+    private var detectionsInARow = 0
+
+    var isLocked: Bool { detectionsInARow >= Self.detectionsToLock }
 
     /// Feed a fresh detection result.
     mutating func observe(box: BBox, frame: Int) {
-        prev = last
-        last = (frame, box)
-        coastedFrames = 0
+        lastBox = box
+        lastFrame = frame
+        detectionsInARow += 1
     }
 
-    /// Drop the current track after a fresh detector miss.
+    /// Drop the current track after a fresh detector miss, or when the runner is another person.
     mutating func reset() {
-        last = nil
-        prev = nil
-        coastedFrames = 0
+        self = BBoxTracker()
     }
 
-    /// Predicted box for a frame with no detection. Returns the last box unchanged
-    /// if there is no velocity estimate yet.
-    mutating func predict(frame: Int) -> BBox? {
-        guard let last else { return nil }
-        coastedFrames = frame - last.frame
-        guard let prev, last.frame != prev.frame else { return last.box }
-
-        let dt = Double(last.frame - prev.frame)
-        let steps = Double(frame - last.frame)
-        func lerp(_ a: Double, _ b: Double) -> Double { b + (b - a) / dt * steps }
-
+    /// Box for a frame between the last detection and the `next` one, both of the same runner:
+    /// linear in time. On 15 running videos detected every 2nd frame it overlapped the frame's own
+    /// detection by 93 % (2026-12-28).
+    func between(frame: Int, next: (frame: Int, box: BBox)) -> BBox? {
+        guard let a = lastBox, let lastFrame, lastFrame < next.frame else { return nil }
+        let t = Double(frame - lastFrame) / Double(next.frame - lastFrame)
+        func line(_ a: Double, _ b: Double) -> Double { a + (b - a) * t }
         return BBox(
-            x1: lerp(prev.box.x1, last.box.x1),
-            y1: lerp(prev.box.y1, last.box.y1),
-            x2: lerp(prev.box.x2, last.box.x2),
-            y2: lerp(prev.box.y2, last.box.y2)
+            x1: line(a.x1, next.box.x1),
+            y1: line(a.y1, next.box.y1),
+            x2: line(a.x2, next.box.x2),
+            y2: line(a.y2, next.box.y2)
         )
     }
-
-    var lastBox: BBox? { last?.box }
 }

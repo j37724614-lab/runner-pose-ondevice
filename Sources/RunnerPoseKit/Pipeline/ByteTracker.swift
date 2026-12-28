@@ -128,6 +128,24 @@ final class ByteTracker {
         }
     }
 
+    /// A frame the detector did not look at: every track moves on by one frame, so the next
+    /// `update` matches against where people are by then. Not in Ultralytics, which sees every frame.
+    func advance() {
+        frameID += 1
+        for track in Self.joint(tracked, lost) { track.predict() }
+    }
+
+    /// This tracker as it is now, to go back to after trying frames on the original.
+    func copy() -> ByteTracker {
+        let copy = ByteTracker()
+        copy.tracked = tracked.map { $0.copy() }
+        copy.lost = lost.map { $0.copy() }
+        copy.removed = removed
+        copy.frameID = frameID
+        copy.nextID = nextID
+        return copy
+    }
+
     // MARK: Lists (joint_stracks, sub_stracks, remove_duplicate_stracks)
 
     private static func joint(_ a: [STrack], _ b: [STrack]) -> [STrack] {
@@ -286,6 +304,20 @@ private final class STrack {
         detectionTLWH = [cx - w / 2, cy - h / 2, w, h]
         self.score = score
     }
+
+    private init(copying other: STrack) {
+        detectionTLWH = other.detectionTLWH
+        score = other.score
+        id = other.id
+        state = other.state
+        isActivated = other.isActivated
+        frameID = other.frameID
+        startFrame = other.startFrame
+        mean = other.mean
+        covariance = other.covariance
+    }
+
+    func copy() -> STrack { STrack(copying: self) }
 
     /// `tlwh`: from the Kalman mean once there is one.
     var tlwh: [Double] {

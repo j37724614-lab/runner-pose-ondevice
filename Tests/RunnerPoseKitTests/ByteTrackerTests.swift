@@ -52,6 +52,45 @@ final class ByteTrackerTests: XCTestCase {
         print("ByteTracker: \(frames) frames, largest box difference \(worst) px")
     }
 
+    /// A frame the detector skipped: told about it, the tracker looks for the runner two steps on
+    /// and its box stays on them; not told, it falls behind.
+    func testAdvanceKeepsPaceWithASkippedFrame() throws {
+        func center(tellingTheTracker: Bool) throws -> Double {
+            let tracker = ByteTracker()
+            var last: ByteTracker.Track?
+            for frame in 0...12 {
+                if frame > 6, !frame.isMultiple(of: 2) {
+                    if tellingTheTracker { tracker.advance() }
+                    continue
+                }
+                let x = 100 + 12 * Double(frame)
+                let tracks = tracker.update([Detection(box: BBox(x1: x, y1: 100, x2: x + 40, y2: 220), confidence: 0.9)])
+                last = try XCTUnwrap(tracks.first)
+                XCTAssertEqual(last?.id, 1)
+            }
+            return try XCTUnwrap(last).box.centerX
+        }
+        let truth = 100.0 + 12 * 12 + 20
+        XCTAssertEqual(try center(tellingTheTracker: true), truth, accuracy: 2)
+        XCTAssertGreaterThan(truth - (try center(tellingTheTracker: false)), 3)
+    }
+
+    /// What is tried on the tracker after a copy leaves the copy as it was.
+    func testACopyGoesOnFromWhereItWasTaken() {
+        func person(_ x: Double) -> [Detection] {
+            [Detection(box: BBox(x1: x, y1: 100, x2: x + 40, y2: 220), confidence: 0.9)]
+        }
+        let tracker = ByteTracker(), reference = ByteTracker()
+        for frame in 0...5 {
+            _ = tracker.update(person(Double(frame) * 10))
+            _ = reference.update(person(Double(frame) * 10))
+        }
+        let copy = tracker.copy()
+        tracker.advance()
+        _ = tracker.update(person(400))
+        XCTAssertEqual(copy.update(person(60)), reference.update(person(60)))
+    }
+
     /// Server's rule for a track the detector misses: the id stays and returns with the person.
     func testMissedFramesKeepTheID() {
         let tracker = ByteTracker()

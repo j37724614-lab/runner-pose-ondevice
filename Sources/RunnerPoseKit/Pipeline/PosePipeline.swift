@@ -66,9 +66,12 @@ struct PosePipeline {
         var tracker = BBoxTracker()
         // Server's person tracking (pass1.py): every confident person box goes through ByteTrack,
         // the runner is one track, and its box is the track's Kalman box truncated to pixels.
-        let personTracker = ByteTracker()
+        var personTracker = ByteTracker()
         var runnerTrackID: Int?
         var poseCropTracker = PoseCropBoxTracker()
+        // Frames read since the last detection, waiting for the next one to settle their boxes.
+        var held: [DecodedFrame] = []
+        var trackerBeforeHeld: ByteTracker?
         var rows: [PerFrameRow] = []
         var emittedPoseCount = 0
         var validPoseCount = 0
@@ -100,6 +103,126 @@ struct PosePipeline {
             }
         }
 
+        /// S3–S5 for a frame whose box is settled, in frame order: crop it and pass it to the gate and
+        /// the pose worker; `box` is `nil` when no runner was found.
+        func process(_ frame: DecodedFrame, box: BBox?, extrapolated: Bool, detectMs: Double) async throws {
+            guard !gate.hasEnded else { return }
+            let frameSize = frame.frameSize
+            guard let box else {
+                poseCropTracker.reset()
+                skippedByGate += 1
+                DebugLog.mark("Pipeline: frame \(frame.frameIndex) skipped by gate")
+                if gate.hasStarted {
+                    let ticket = FrameTicket(frameIndex: frame.frameIndex, timestamp: frame.timestamp, box: nil,
+                                             extrapolated: extrapolated, detectMs: detectMs, warpMs: 0)
+                    emit(try await window.submit(ticket, { nil }))
+                }
+                return
+            }
+
+            // S3 — crop & warp
+            // Keep the runner's tracked box for output/ROI/kinematics. HRNet gets a
+            // temporally stabilized crop so a one-frame tight detection does not crop limbs.
+            let poseCropBox = modelSpec.output.kind == .simcc
+                ? box
+                : poseCropTracker.cropBox(
+                    for: box,
+                    frame: frame.frameIndex,
+                    frameSize: frameSize,
+                    centerAlpha: config.poseCropCenterAlpha,
+                    shrinkRetention: config.poseCropShrinkRetention
+                )
+            DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp begin")
+            let w0 = DispatchTime.now().uptimeNanoseconds
+            let warp = try cropWarp.makeCrop(from: frame.pixelBuffer, box: poseCropBox,
+                                             frameSize: frameSize)
+            let warpMs = StageTimer.elapsedMs(since: w0)
+            DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp end ms=\(Int(warpMs))")
+
+            if !extrapolated { timer.record(.detect, ms: detectMs) }
+            timer.record(.warp, ms: warpMs)
+
+            // S4 + S5 — pose and decode on the pose worker, once the frame is known to come out.
+            let cropped = CroppedFrame(
+                ticket: FrameTicket(frameIndex: frame.frameIndex, timestamp: frame.timestamp, box: box,
+                                    extrapolated: extrapolated, detectMs: detectMs, warpMs: warpMs),
+                job: PoseWorker.Job(frameIndex: frame.frameIndex, crop: warp.crop, warp: warp.info)
+            )
+            for released in gate.admit(cropped, box: box) {
+                let job = released.job
+                emit(try await window.submit(released.ticket, { try await poseWorker.pose(job) }))
+            }
+            if gate.hasEnded {
+                tracker.reset()
+                poseCropTracker.reset()
+            }
+        }
+
+        typealias Candidate = (id: Int, detection: Detection)
+
+        func detect(_ frame: DecodedFrame) async throws -> (detections: [Detection], ms: Double) {
+            DebugLog.mark("Pipeline: frame \(frame.frameIndex) detect begin")
+            let dT0 = DispatchTime.now().uptimeNanoseconds
+            let dets = try await detector.detect(frame.pixelBuffer, frameSize: frame.frameSize)
+            let detectMs = Double(DispatchTime.now().uptimeNanoseconds - dT0) / 1_000_000
+            DebugLog.mark("Pipeline: frame \(frame.frameIndex) detect end dets=\(dets.count) ms=\(Int(detectMs))")
+            return (dets, detectMs)
+        }
+
+        /// Track the next frame's detections and pick the runner among the tracks.
+        func pickRunner(_ dets: [Detection], frameSize: CGSize) -> Candidate? {
+            let tracked: [ByteTracker.Track] = personTracker.update(
+                dets.filter { $0.confidence >= config.detectorConf }
+            )
+            let tracks: [Candidate] = tracked
+                .map { (id: $0.id, detection: Detection(box: $0.box.truncatedToPixels, confidence: $0.score)) }
+                .filter { detector.qualifies($0.detection, config: config) }
+            // Once past the start line the runner stays the same track; before it, and when
+            // that track is gone, the rule that picked a detection picks a track.
+            if gate.hasStarted, let same = tracks.first(where: { $0.id == runnerTrackID }) { return same }
+            guard let picked = detector.pickRunner(
+                tracks.map(\.detection),
+                near: gate.hasStarted ? tracker.lastBox : nil,
+                frameSize: frameSize,
+                config: config,
+                preferNearestStart: !gate.hasStarted
+            ) else { return nil }
+            return tracks.first(where: { $0.detection.box == picked.box })
+        }
+
+        let detectionGap = max(1, min(config.detectorCadence, config.trackerStalenessLimit))
+        /// The runner of the last detection, found again no further on than the frames held.
+        func isSameRunner(_ runner: Candidate?, in frame: DecodedFrame) -> Bool {
+            guard let runner, runner.id == runnerTrackID, let last = tracker.lastFrame else { return false }
+            return frame.frameIndex - last <= detectionGap
+        }
+
+        /// A detected frame: remember where the runner was and pass the frame on.
+        func settle(_ frame: DecodedFrame, runner: Candidate?, detectMs: Double) async throws {
+            if !isSameRunner(runner, in: frame) { tracker.reset() }
+            if let runner {
+                runnerTrackID = runner.id
+                tracker.observe(box: runner.detection.box, frame: frame.frameIndex)
+                detectionFrames += 1
+            } else {
+                poseCropTracker.reset()
+            }
+            try await process(frame, box: runner?.detection.box, extrapolated: false, detectMs: detectMs)
+        }
+
+        /// Go back to the first held frame and detect them all, as if none had been skipped.
+        func detectHeld() async throws {
+            guard let before = trackerBeforeHeld else { return }
+            let frames = held
+            held.removeAll()
+            trackerBeforeHeld = nil
+            personTracker = before
+            for frame in frames {
+                let (dets, detectMs) = try await detect(frame)
+                try await settle(frame, runner: pickRunner(dets, frameSize: frame.frameSize), detectMs: detectMs)
+            }
+        }
+
         config.progressHandler?(.init(
             stage: .processing,
             currentFrame: 0,
@@ -120,109 +243,35 @@ struct PosePipeline {
                     ))
                 }
 
-                var detectMs = 0.0, warpMs = 0.0
-                let frameSize = frame.frameSize
-
-                // S2 — detect (cadence) or extrapolate, then gate.
-                let isDetectFrame = frame.frameIndex % config.detectorCadence == 0
-                    || tracker.coastedFrames >= config.trackerStalenessLimit
-                var box: BBox?
-                var extrapolated = false
-
-                if isDetectFrame {
-                    DebugLog.mark("Pipeline: frame \(frame.frameIndex) detect begin")
-                    let dT0 = DispatchTime.now().uptimeNanoseconds
-                    let dets = try await detector.detect(frame.pixelBuffer, frameSize: frameSize)
-                    detectMs = Double(DispatchTime.now().uptimeNanoseconds - dT0) / 1_000_000
-                    DebugLog.mark("Pipeline: frame \(frame.frameIndex) detect end dets=\(dets.count) ms=\(Int(detectMs))")
-                    typealias Candidate = (id: Int, detection: Detection)
-                    let tracked: [ByteTracker.Track] = personTracker.update(
-                        dets.filter { $0.confidence >= config.detectorConf }
-                    )
-                    let tracks: [Candidate] = tracked
-                        .map { (id: $0.id, detection: Detection(box: $0.box.truncatedToPixels, confidence: $0.score)) }
-                        .filter { detector.qualifies($0.detection, config: config) }
-                    // Once past the start line the runner stays the same track; before it, and when
-                    // that track is gone, the rule that picked a detection picks a track.
-                    var runner: Candidate? = gate.hasStarted ? tracks.first(where: { $0.id == runnerTrackID }) : nil
-                    if runner == nil, let picked = detector.pickRunner(
-                        tracks.map(\.detection),
-                        near: gate.hasStarted ? tracker.lastBox : nil,
-                        frameSize: frameSize,
-                        config: config,
-                        preferNearestStart: !gate.hasStarted
-                    ) {
-                        runner = tracks.first(where: { $0.detection.box == picked.box })
-                    }
-                    if let runner {
-                        runnerTrackID = runner.id
-                        tracker.observe(box: runner.detection.box, frame: frame.frameIndex)
-                        box = runner.detection.box
-                        detectionFrames += 1
-                    } else {
-                        tracker.reset()
-                        poseCropTracker.reset()
-                    }
-                } else if let predicted = tracker.predict(frame: frame.frameIndex) {
-                    if config.regionOfInterest?.contains(predicted) ?? true {
-                        box = predicted
-                        extrapolated = true
-                        extrapolatedFrames += 1
-                    } else {
-                        tracker.reset()
-                        poseCropTracker.reset()
-                    }
-                }
-
-                guard let box else {
-                    poseCropTracker.reset()
-                    skippedByGate += 1
-                    DebugLog.mark("Pipeline: frame \(frame.frameIndex) skipped by gate")
-                    if gate.hasStarted {
-                        let ticket = FrameTicket(frameIndex: frame.frameIndex, timestamp: frame.timestamp, box: nil,
-                                                 extrapolated: extrapolated, detectMs: detectMs, warpMs: 0)
-                        emit(try await window.submit(ticket, { nil }))
-                    }
+                // S2 — detect, or hold the frame until the next detection. Only a locked runner past
+                // the start line can go without one.
+                if gate.hasStarted, tracker.isLocked, let last = tracker.lastFrame,
+                   frame.frameIndex - last < detectionGap {
+                    if held.isEmpty { trackerBeforeHeld = personTracker.copy() }
+                    personTracker.advance()
+                    held.append(frame)
                     return
                 }
 
-                // S3 — crop & warp
-                // Keep the runner's tracked box for output/ROI/kinematics. HRNet gets a
-                // temporally stabilized crop so a one-frame tight detection does not crop limbs.
-                let poseCropBox = modelSpec.output.kind == .simcc
-                    ? box
-                    : poseCropTracker.cropBox(
-                        for: box,
-                        frame: frame.frameIndex,
-                        frameSize: frameSize,
-                        centerAlpha: config.poseCropCenterAlpha,
-                        shrinkRetention: config.poseCropShrinkRetention
-                    )
-                DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp begin")
-                let w0 = DispatchTime.now().uptimeNanoseconds
-                let warp = try cropWarp.makeCrop(from: frame.pixelBuffer, box: poseCropBox,
-                                                 frameSize: frameSize)
-                warpMs = StageTimer.elapsedMs(since: w0)
-                DebugLog.mark("Pipeline: frame \(frame.frameIndex) warp end ms=\(Int(warpMs))")
-
-                timer.record(.detect, ms: detectMs)
-                timer.record(.warp, ms: warpMs)
-
-                // S4 + S5 — pose and decode on the pose worker, once the frame is known to come out.
-                let cropped = CroppedFrame(
-                    ticket: FrameTicket(frameIndex: frame.frameIndex, timestamp: frame.timestamp, box: box,
-                                        extrapolated: extrapolated, detectMs: detectMs, warpMs: warpMs),
-                    job: PoseWorker.Job(frameIndex: frame.frameIndex, crop: warp.crop, warp: warp.info)
-                )
-                for released in gate.admit(cropped, box: box) {
-                    let job = released.job
-                    emit(try await window.submit(released.ticket, { try await poseWorker.pose(job) }))
+                let (dets, detectMs) = try await detect(frame)
+                var runner = pickRunner(dets, frameSize: frame.frameSize)
+                if !held.isEmpty {
+                    if let runner, isSameRunner(runner, in: frame) {
+                        for skipped in held {
+                            let box = tracker.between(frame: skipped.frameIndex, next: (frame.frameIndex, runner.detection.box))
+                            extrapolatedFrames += 1
+                            try await process(skipped, box: box, extrapolated: true, detectMs: 0)
+                        }
+                        held.removeAll()
+                        trackerBeforeHeld = nil
+                    } else {
+                        try await detectHeld()
+                        runner = pickRunner(dets, frameSize: frame.frameSize)
+                    }
                 }
-                if gate.hasEnded {
-                    tracker.reset()
-                    poseCropTracker.reset()
-                }
+                try await settle(frame, runner: runner, detectMs: detectMs)
             }
+            try await detectHeld()
             emit(try await window.drain())
         } catch {
             // The sequential loop had posed and emitted every released frame before the one that
