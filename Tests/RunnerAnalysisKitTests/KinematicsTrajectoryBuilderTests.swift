@@ -149,6 +149,27 @@ final class KinematicsTrajectoryBuilderTests: XCTestCase {
         }
     }
 
+    func testSpeedIsMeasuredWhereTheRunnerRunsNotOnTheCentreline() throws {
+        // Server's tests/test_speed_own_lane.py: 10 px a frame are 2.4 m/s on the feet's row and
+        // 3.0 m/s on the centreline.
+        for speed in try OwnLaneRun.speeds(steps: OwnLaneRun.frameCount) {
+            XCTAssertEqual(speed, 2.4, accuracy: 0.05)
+        }
+    }
+
+    func testTwoStepsDoNotShowTheLaneSoTheCentrelineStays() throws {
+        for speed in try OwnLaneRun.speeds(steps: 2) {
+            XCTAssertEqual(speed, 3.0, accuracy: 0.05)
+        }
+    }
+
+    func testSpeedFollowsThePelvisNotTheBoxCentre() throws {
+        // Arms and legs move the box 20 px back and forth, the hips keep their 10 px a frame.
+        for speed in try OwnLaneRun.speeds(steps: 2, boxSwing: 20) {
+            XCTAssertEqual(speed, 3.0, accuracy: 0.05)
+        }
+    }
+
     func testServerAlignedProcessorCarriesDistanceAcrossCameras() throws {
         let calibration = AnalysisCalibration(
             startLine: [.init(x: 0, y: 0), .init(x: 0, y: 100)],
@@ -233,4 +254,60 @@ private func poseFrame(
         timestamp: timestamp,
         bbox: .init(x1: centerX - 10, y1: 20, x2: centerX + 10, y2: 80)
     )
+}
+
+/// A runner beside the centreline, as in Server's tests/test_speed_own_lane.py: 1 m is 100 px on the
+/// runway's far side (row 0) and 300 px on its near side (row 200); the feet land on row 150.
+private enum OwnLaneRun {
+    static let frameCount = 150
+    static let feetRow = 150.0
+    static let stepFrames = 20
+    static let stanceFrames = 12
+
+    static func hipX(_ frame: Double) -> Double { -300 + 10 * frame }
+
+    /// Planted under the hips every second step; past `steps` it never rests.
+    static func toeX(firstStep: Int, frame: Int, steps: Int) -> Double {
+        var known: [(frame: Double, x: Double)] = []
+        for step in stride(from: firstStep, to: min(steps, frameCount / stepFrames), by: 2) {
+            let start = Double(step * stepFrames), stance = Double(stanceFrames)
+            known += [(start, hipX(start + stance / 2)), (start + stance, hipX(start + stance / 2))]
+        }
+        if known.first?.frame != 0 { known.insert((0, hipX(-10)), at: 0) }
+        known.append((Double(frameCount), hipX(Double(frameCount))))
+        let next = known.firstIndex { $0.frame > Double(frame) }!
+        let (from, to) = (known[next - 1], known[next])
+        return from.x + (to.x - from.x) * (Double(frame) - from.frame) / (to.frame - from.frame)
+    }
+
+    static func speeds(steps: Int, boxSwing: Double = 0) throws -> [Double] {
+        let order = AnalysisCoordinateSystem.wholeBody23JointOrder
+        let frames = (0..<frameCount).map { index -> Pose2DFrame in
+            let hip = hipX(Double(index)), box = hip + (index.isMultiple(of: 2) ? boxSwing : -boxSwing)
+            let joints = order.map { name -> Pose2DJoint in
+                guard name.hasSuffix("toe") else { return Pose2DJoint(x: hip, y: feetRow - 70, score: 0.9) }
+                let toe = toeX(firstStep: name.hasPrefix("left") ? 0 : 1, frame: index, steps: steps)
+                return Pose2DJoint(x: toe, y: feetRow, score: 0.9)
+            }
+            return Pose2DFrame(
+                cameraIndex: 0, sourceFrame: index, timestampSeconds: Double(index) / 60,
+                bbox: .init(x1: box - 20, y1: feetRow - 130, x2: box + 20, y2: feetRow),
+                joints: joints, valid: true, bboxExtrapolated: false
+            )
+        }
+        let request = requestWithCalibration(AnalysisCalibration(
+            startLine: [.init(x: 0, y: 0), .init(x: -1000, y: 200)],
+            endLine: [.init(x: 1000, y: 0), .init(x: 2000, y: 200)],
+            homographyImagePoints: [
+                .init(x: 0, y: 0), .init(x: 1000, y: 0), .init(x: 2000, y: 200), .init(x: -1000, y: 200),
+            ],
+            homographyWorldPointsM: [
+                .init(x: 0, y: 0), .init(x: 10, y: 0), .init(x: 10, y: 2), .init(x: 0, y: 2),
+            ]
+        ))
+        let result = try ServerAlignedKinematicsProcessor().process(
+            pose2D: Analysis2DResult(frames: frames, durationSeconds: 0), request: request
+        )
+        return result.frames[40..<(frameCount - 40)].map(\.speedMPS)
+    }
 }

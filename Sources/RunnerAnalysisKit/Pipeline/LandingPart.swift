@@ -51,7 +51,7 @@ struct LandingPart: Codable, Sendable {
     private static let minimumFrames = 10
 }
 
-private extension PoseTrack {
+extension PoseTrack {
     /// The frames with a skeleton; nil without at least two at different times.
     init?(_ poses: [Pose2DFrame]) {
         let poses = poses.filter(\.valid)

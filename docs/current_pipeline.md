@@ -214,6 +214,10 @@ Flutter iOS Local 有模型時會在 2D 後載入 MotionAGFormer small/81（`mot
 以相鄰有效點插值，將量測 confidence 降為 `0.25`；正常單調移動不變。修正後才執行既有的
 pixel/homography 距離、3.5 Hz 雙向 Butterworth 與 Kalman。Server 的 bbox-map 速度路徑使用同一規則。
 
+每幀的位置和 Server 的 `core/speed.py` 一樣：x 用骨盆（左右髖中點，兩邊信心都要到 0.3，否則用人物框中心），
+再投到**選手實際踩的線**上（`CameraGeometry.moveToOwnLane`：標定範圍內各觸地腳尖的世界 Y 取中位數，少於
+3 步時用跑道中線）。選手離中線越遠，用中線算的速度偏差越大：相機約 9 m 遠時，每偏 10 cm 約差 1%。
+
 ## 腳部跳點修正
 
 `FootJumpRepair` 在左右腳校正（`LegIdentityKalman`）之後、3D／速度／步態之前執行。只用在 Local 的跑步分析，Server 沒有，跳遠還沒驗證。

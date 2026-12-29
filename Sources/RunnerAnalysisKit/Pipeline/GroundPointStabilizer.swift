@@ -13,6 +13,9 @@ struct GroundPointMeasurement: Sendable, Equatable {
 }
 
 enum GroundPointStabilizer {
+    private static let leftHip = 11, rightHip = 12
+    private static let pelvisMinScore = 0.3
+
     private struct Sample {
         var x: Double
         var centerY: Double
@@ -28,7 +31,7 @@ enum GroundPointStabilizer {
         var samples: [Sample?] = frames.map { frame in
             guard let box = frame.bbox, box.x2 > box.x1, box.y2 > box.y1 else { return nil }
             return Sample(
-                x: (box.x1 + box.x2) * 0.5,
+                x: pelvisX(frame) ?? (box.x1 + box.x2) * 0.5,
                 centerY: (box.y1 + box.y2) * 0.5,
                 bottomY: box.y2,
                 width: box.x2 - box.x1,
@@ -98,6 +101,15 @@ enum GroundPointStabilizer {
             }
         }
         return result
+    }
+
+    /// Hip-centre image x (core/speed.py `_pelvis_x_by_frame`); nil unless both hips are confident.
+    /// Only x: the pelvis is about 1 m above the ground.
+    private static func pelvisX(_ frame: Pose2DFrame) -> Double? {
+        guard frame.valid, frame.joints.count > rightHip else { return nil }
+        let left = frame.joints[leftHip], right = frame.joints[rightHip]
+        guard min(left.score, right.score) >= pelvisMinScore else { return nil }
+        return (left.x + right.x) / 2
     }
 
     private static func interpolateMissing(_ values: inout [GroundPointMeasurement?]) {

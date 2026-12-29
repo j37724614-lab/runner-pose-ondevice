@@ -1,4 +1,5 @@
 import Foundation
+import LongJumpKit
 
 /// Step 18's first numerical seam. It deliberately emits raw measurements,
 /// not publishable speed metrics: filtering, Kalman state and cross-camera
@@ -26,10 +27,11 @@ enum KinematicsTrajectoryBuilder {
                 .filter { $0.cameraIndex == camera.cameraIndex }
                 .sorted { $0.sourceFrame < $1.sourceFrame }
             guard !frames.isEmpty else { continue }
-            let geometry = try CameraGeometry(
+            var geometry = try CameraGeometry(
                 calibration: camera.calibration,
                 laneWidthM: request.kinematicsPolicy.laneWidthM
             )
+            geometry.moveToOwnLane(of: frames)
             let confidences = interpolationConfidences(frames.map(\.bboxExtrapolated))
             let groundPoints = GroundPointStabilizer.stabilize(frames: frames)
             for (index, frame) in frames.enumerated() {
@@ -78,6 +80,8 @@ struct CameraGeometry {
     var direction: AnalysisPoint?
     var metersPerPixel: Double?
     private var homography: Homography?
+    /// World X (m) of the calibrated stretch.
+    private var worldSpan: ClosedRange<Double>?
     var homographyStartX: Double?
 
     init(calibration: AnalysisCalibration?, laneWidthM: Double) throws {
@@ -99,6 +103,7 @@ struct CameraGeometry {
         if let image = calibration.homographyImagePoints,
            let world = calibration.homographyWorldPointsM {
             homography = try Homography(imagePoints: image, worldPoints: world)
+            worldSpan = world.map(\.x).min()!...world.map(\.x).max()!
         } else if let start = calibration.startLine, let end = calibration.endLine,
                   start.count == 2, end.count == 2,
                   let distance = calibration.distanceM {
@@ -112,6 +117,7 @@ struct CameraGeometry {
                     AnalysisPoint(x: distance, y: laneWidthM),
                 ]
             )
+            worldSpan = min(0, distance)...max(0, distance)
         }
         if let homography,
            let start = calibration.startLine, start.count == 2,
@@ -124,6 +130,31 @@ struct CameraGeometry {
             // Matches Server only when homography construction is unavailable.
             metersPerPixel = distance / pixelSpan
         }
+    }
+
+    /// Moves the projection line from the runway centreline to the runner's own lane, the median
+    /// world Y of the planted toes (core/speed.py `_on_own_lane`). Nearer the camera the same travel
+    /// looks longer, so on the centreline a runner beside it reads too fast or too slow. Unchanged
+    /// without enough planted feet.
+    mutating func moveToOwnLane(of frames: [Pose2DFrame]) {
+        let jointCount = AnalysisCoordinateSystem.wholeBody23JointOrder.count
+        guard let homography, let worldSpan,
+              let track = PoseTrack(frames.filter { $0.joints.count == jointCount }) else { return }
+        let tolerance = 0.10  // m past the calibrated stretch, runway_approach.SPAN_TOLERANCE_M
+        let lane = Approach.footContacts(track).compactMap { contact -> Double? in
+            let toe = Approach.plantedToe(track, contact)
+            guard let world = homography.transform(AnalysisPoint(x: toe.x, y: toe.y)),
+                  world.x >= worldSpan.lowerBound - tolerance,
+                  world.x <= worldSpan.upperBound + tolerance else { return nil }
+            return world.y
+        }
+        guard lane.count >= 3 else { return }  // MIN_LANE_STEPS
+        let laneY = NP.median(lane)
+        guard let start = homography.imagePoint(of: AnalysisPoint(x: worldSpan.lowerBound, y: laneY)),
+              let end = homography.imagePoint(of: AnalysisPoint(x: worldSpan.upperBound, y: laneY)) else { return }
+        let span = hypot(end.x - start.x, end.y - start.y)
+        startMid = start
+        direction = AnalysisPoint(x: (end.x - start.x) / span, y: (end.y - start.y) / span)
     }
 
     func pixelDistance(x: Double, y: Double) -> Double? {
@@ -221,6 +252,19 @@ private struct Homography {
             x: (values[0] * point.x + values[1] * point.y + values[2]) / denominator,
             y: (values[3] * point.x + values[4] * point.y + values[5]) / denominator
         )
+    }
+
+    /// Where a ground point (m) is in the picture: the inverse of `transform`.
+    func imagePoint(of world: AnalysisPoint) -> AnalysisPoint? {
+        let v = values
+        let solution = Self.solve(
+            [
+                [v[0] - world.x * v[6], v[1] - world.x * v[7]],
+                [v[3] - world.y * v[6], v[4] - world.y * v[7]],
+            ],
+            [world.x * v[8] - v[2], world.y * v[8] - v[5]]
+        )
+        return solution.map { AnalysisPoint(x: $0[0], y: $0[1]) }
     }
 
     private static func solve(_ matrix: [[Double]], _ target: [Double]) -> [Double]? {

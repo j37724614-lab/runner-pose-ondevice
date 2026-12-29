@@ -6,6 +6,8 @@ public struct FootContact: Sendable, Equatable {
     public var index: Int
     public var frame: Int
     public var startIndex: Int
+    /// One past the last frame of the stance.
+    public var endIndex: Int
     public var startFrame: Int
     public var timeS: Double
     public var imagePx: SIMD2<Double>
@@ -45,13 +47,22 @@ public enum Approach {
                 contacts.append(
                     FootContact(
                         foot: side, index: index, frame: track.frames[index], startIndex: start,
-                        startFrame: track.frames[start],
+                        endIndex: end, startFrame: track.frames[start],
                         timeS: PyRound.numpy(Double(track.frames[index]) / track.fps, 4), imagePx: point))
             }
         }
         // sorted(..., key=index) is stable
         return contacts.enumerated().sorted { ($0.element.index, $0.offset) < ($1.element.index, $1.offset) }
             .map(\.element)
+    }
+
+    /// runway_approach.planted_toe: the toe centre of a stance, the median over its middle half (one
+    /// frame's toe can be several px off).
+    public static func plantedToe(_ track: PoseTrack, _ contact: FootContact) -> SIMD2<Double> {
+        let points = track.toeCenters(contact.foot)
+        let margin = (contact.endIndex - contact.startIndex) / 4
+        let middle = points[(contact.startIndex + margin)..<(contact.endIndex - margin)]
+        return SIMD2(NP.median(middle.map(\.x)), NP.median(middle.map(\.y)))
     }
 
     /// approach._add_approach_points: records the approach contacts before the board (contact frame
