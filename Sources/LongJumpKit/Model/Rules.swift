@@ -14,7 +14,8 @@ public struct FlightRule: Sendable, Equatable {
     public init() {}
 }
 
-/// detection.SandLandingRule: landing = the frame after the largest drop in downward y2 velocity.
+/// detection.SandLandingRule: landing = the frame after the largest drop in downward y2 velocity, where
+/// the feet have (nearly) stopped falling.
 public struct SandLandingRule: Sendable, Equatable {
     public var smoothing = 5
     public var decelerationSmoothing = 3
@@ -23,6 +24,8 @@ public struct SandLandingRule: Sendable, Equatable {
     public var stillSpeedHeightsPerS = 0.2
     public var stillFrames = 3
     public var maxAfterFlightS = 0.25
+    public var maxFallLeftHeights = 0.08
+    public var fallLeftS = 0.1
     public init() {}
 }
 

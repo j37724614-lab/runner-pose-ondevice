@@ -31,6 +31,8 @@ final class EventsTests: XCTestCase {
         XCTAssertEqual(v["still_speed_heights_per_s"]?.fixtureDouble, r.stillSpeedHeightsPerS, c)
         XCTAssertEqual(v["still_frames"]?.intValue, r.stillFrames, c)
         XCTAssertEqual(v["max_after_flight_s"]?.fixtureDouble, r.maxAfterFlightS, c)
+        XCTAssertEqual(v["max_fall_left_heights"]?.fixtureDouble, r.maxFallLeftHeights, c)
+        XCTAssertEqual(v["fall_left_s"]?.fixtureDouble, r.fallLeftS, c)
     }
 
     private func checkTrimRule(_ v: JSONValue, _ c: String) {
@@ -103,6 +105,21 @@ final class EventsTests: XCTestCase {
                 fps: try XCTUnwrap(call.arg("fps").fixtureDouble))
             XCTAssertEqual(got, call.result.arrayValue?.compactMap(\.stringValue), c.name)
         }
+    }
+
+    /// The jump of 2026-12-23 14:07 filmed again by an iPad, frames 148-192: the fall slows from 7 to 4 px a
+    /// frame at 175, with the foot still in the air (y2 610, 16 px to go), and stops at 179.
+    func testSandLandingIsNotASlowerFallWhileTheFeetStillComeDown() {
+        let bottomY: [Double] = [
+            592, 588.5, 585, 581.5, 578, 578, 578, 576.5, 575, 572, 569, 567, 565, 565, 565,
+            567, 569, 572, 575, 578.5, 582, 585, 588, 590, 592, 599, 606, 610, 614, 618,
+            622, 624, 626, 625.5, 625, 625, 625, 624.5, 624, 623.5, 623, 624, 625, 624.5,
+            624,
+        ]
+        let landing = JumpEventDetection.findSandLanding(
+            bottomY: bottomY, flight: 0..<25, boxHeights: [Double](repeating: 120, count: bottomY.count),
+            fps: 59.684)
+        XCTAssertEqual(landing.map { 148 + $0 }, 179)
     }
 
     func testBoardContactFromSpeed() throws {

@@ -33,12 +33,22 @@ extension JumpEventDetection {
         }
         guard let still else { return nil }
 
-        let velocity = NP.diff(NP.medianFilterNearest(y2, size: rule.decelerationSmoothing))
-        let acceleration = NP.diff(velocity)
+        let feetY2 = NP.medianFilterNearest(y2, size: rule.decelerationSmoothing)
+        let acceleration = NP.diff(NP.diff(feetY2))
         let first = searchStart - 1
         let last = Swift.min(still + 1, acceleration.count)
         if last <= first { return nil }
-        guard let peak = NP.nanArgmin(pySlice(acceleration, first, last)) else { return nil }
+        var stops = pySlice(acceleration, first, last)
+        let ahead = Swift.max(1, PyRound.toInt(rule.fallLeftS * fps))
+        let stopped = stops.indices.map { offset in
+            let landing = first + offset + 2
+            let lowest = pySlice(feetY2, landing, landing + ahead + 1).max() ?? .nan
+            return lowest - feetY2[landing] <= rule.maxFallLeftHeights * bodyHeight
+        }
+        if stopped.contains(true) {
+            for offset in stops.indices where !stopped[offset] { stops[offset] = .infinity }
+        }
+        guard let peak = NP.nanArgmin(stops) else { return nil }
         return first + peak + 2
     }
 
