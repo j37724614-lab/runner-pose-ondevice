@@ -32,6 +32,24 @@ class RunnerAnalysisCalibrationMessage {
   bool? imagePointsNormalized;
 }
 
+/// The sand pit and take-off line marked on a long jump's pit camera.
+class RunnerAnalysisPitMessage {
+  RunnerAnalysisPitMessage({
+    required this.imagePoints,
+    required this.worldPointsM,
+    this.boardOffsetM,
+    this.takeoffLine,
+    this.takeoffLineSource,
+  });
+
+  /// 0...1 fractions of the oriented video frame, as takeoffLine.
+  List<RunnerAnalysisPointMessage?> imagePoints;
+  List<RunnerAnalysisPointMessage?> worldPointsM;
+  double? boardOffsetM;
+  List<RunnerAnalysisPointMessage?>? takeoffLine;
+  String? takeoffLineSource;
+}
+
 class RunnerAnalysisKinematicsPolicyMessage {
   RunnerAnalysisKinematicsPolicyMessage({
     required this.speedMode,
@@ -60,6 +78,7 @@ class RunnerAnalysisVideoMessage {
     required this.height,
     required this.rotationDegrees,
     this.calibration,
+    this.pit,
   });
 
   int cameraIndex;
@@ -69,6 +88,7 @@ class RunnerAnalysisVideoMessage {
   int height;
   int rotationDegrees;
   RunnerAnalysisCalibrationMessage? calibration;
+  RunnerAnalysisPitMessage? pit;
 }
 
 class RunnerAnalysisRequestMessage {

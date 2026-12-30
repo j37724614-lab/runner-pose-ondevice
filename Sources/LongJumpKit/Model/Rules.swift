@@ -66,23 +66,29 @@ public struct BoardRule: Sendable, Equatable {
     public var minArea = 150
     public var maxArea = 5000
     public var minRingRed = 0.5
+    /// In the colour-corrected picture the board is only looked for between the pit's long sides,
+    /// extended and widened by this x the pit's width (as in the App).
+    public var searchMargin = 0.15
     public init() {}
 }
 
-/// sand_mark.SandMarkRule (the segmentation settings are the server's; the phone's segmenter
-/// documents its own).
+/// sand_mark.SandMarkRule, the part that is read once the runner's outlines are there (how they are
+/// found is RunnerPoseKit's RunnerSegmenter).  Heights are bbox heights.
 public struct SandMarkRule: Sendable, Equatable {
-    /// Touching: lowest silhouette y >= sand y - ratio x bbox height.
-    public var contactRatio = 0.03
-    /// Joints used only to name the body part of the mark.
+    /// Joints below this score are not used.
     public var minJointScore = 0.3
-    public var imageSize = 1280
-    public var personConfidence = 0.2
-    /// ROI = tracked bbox + this many bbox sizes on every side.
-    public var bboxMarginRatio = 1.0
-    public var minRunnerIou = 0.1
-    /// Search at most this long after the sand landing.
-    public var maxWindowS = 0.5
-    public var batchSize = 1
+    /// A column touches the sand only with this much of the body in it, or with a foot or hand joint
+    /// within `footHandRadiusRatio`: thin slivers of sand or shadow glued to the outline do not.
+    public var minColumnThicknessRatio = 0.25
+    public var footHandRadiusRatio = 0.15
+    /// A contact counts when the outline still touches the sand within `contactPersistTolerance`
+    /// (|dx| + |dy| / 2) in every frame of the next `contactPersistS`.
+    public var contactPersistS = 0.05
+    public var contactPersistTolerance = 0.02
+    /// A foot this near the sand in the landing frame counts at once: the first touch leaves a mark.
+    public var landingFootOnSand = 0.02
+    /// How far a foot contact may slide down its outline onto the sand, and how level the sand is.
+    public var footSettleRadius = 0.06
+    public var footSettleLevel = 0.02
     public init() {}
 }

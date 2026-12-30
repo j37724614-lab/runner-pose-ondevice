@@ -52,7 +52,7 @@ public enum TakeoffCheck {
         check["board_width_px"] = .null
         check["scale"] = .null
         check["toe_to_line_m_pit"] = .null
-        check["line_source"] = .string("board")
+        check["line_source"] = .string(board?.lineSource ?? "board")
         guard let takeoffLine = board?.line, let board, let index = assessment.clearanceFrameIndex,
               assessment.minToeClearancePx != nil, let footSide = assessment.footSide
         else {
@@ -70,7 +70,7 @@ public enum TakeoffCheck {
             }
         }
         guard let toe, let clearance else { return (.object(check), nil) }
-        let width = BoardDetector.boardRowWidthPx(board.mask)
+        let width = board.mask.flatMap(BoardDetector.boardRowWidthPx)
         let metres: Double? = (width != nil && width != 0) ? boardWidthM * clearance / width! : nil
         var pitMetres: Double?
         if let homography {
@@ -87,7 +87,11 @@ public enum TakeoffCheck {
         check["scale"] = metres != nil ? .string("board_width_0.20m") : .null
         check["toe_to_line_m_pit"] = pitMetres.map { .double(PyRound.python($0, 3)) } ?? .null
         check["uncertain"] = .bool(metres.map { Swift.abs($0) < lineUncertainM } ?? false)
-        guard let bbox = maskBBox(board.mask) else { return (.object(check), nil) }
+        let ends = [takeoffLine.top, takeoffLine.bottom]
+        let lineBBox = [
+            Int(ends.map(\.x).min()!), Int(ends.map(\.y).min()!), Int(ends.map(\.x).max()!), Int(ends.map(\.y).max()!),
+        ]
+        let bbox = board.mask.flatMap(maskBBox) ?? lineBBox
         let draw: JSONValue = .object([
             "toe_px": pair(toe.x, toe.y),
             "line": .array([pair(takeoffLine.top.x, takeoffLine.top.y), pair(takeoffLine.bottom.x, takeoffLine.bottom.y)]),

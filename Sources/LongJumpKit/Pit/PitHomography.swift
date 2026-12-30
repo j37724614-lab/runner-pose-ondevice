@@ -128,21 +128,34 @@ public struct PitHomography: Sendable, Equatable {
     }
 }
 
-/// pit_homography.near_end_from_direction: world X of the pit end the athlete runs in from.
-public func nearEndFromDirection(_ homography: PitHomography, runSide: Side) -> Double {
-    PitHomography.nearEndFromDirection(homography, runSide: runSide)
+/// pit_homography.RunAxis: the run along the pit's world X axis, where the pit starts and which way is
+/// into the pit.
+struct RunAxis: Equatable {
+    /// World X of the pit end next to the board.
+    var nearEndX: Double
+    /// +1 when world X grows along the run, else -1.
+    var sign: Double
+
+    /// Metres past the near end along the run (negative = still on the runway).
+    func intoPit(_ worldX: Double) -> Double { (worldX - nearEndX) * sign }
+
+    /// World X of the line `metres` before the near end (the take-off line).
+    func beforePit(_ metres: Double) -> Double { nearEndX - sign * metres }
 }
 
 extension PitHomography {
-    public static func nearEndFromDirection(_ homography: PitHomography, runSide: Side) -> Double {
-        let midY = NP.mean(homography.calibration.worldPoints.map(\.y))
-        let ends = homography.toImage([
-            SIMD2(homography.xRange.0, midY), SIMD2(homography.xRange.1, midY),
-        ])
+    /// pit_homography.run_axis: for an athlete running toward `runSide` of the image.
+    func runAxis(toward runSide: Side) -> RunAxis {
+        let midY = NP.mean(calibration.worldPoints.map(\.y))
+        let ends = toImage([SIMD2(xRange.0, midY), SIMD2(xRange.1, midY)]).map(\.x)
         let cameFromRight = runSide == .left
-        let xs = [ends[0].x, ends[1].x]
-        let index = cameFromRight ? NP.argmax(xs) : NP.argmin(xs)
-        return index == 0 ? homography.xRange.0 : homography.xRange.1
+        let index = cameFromRight ? NP.argmax(ends) : NP.argmin(ends)
+        return runAxis(fromNearEnd: index == 0 ? xRange.0 : xRange.1)
+    }
+
+    /// pit_homography.run_axis_from_near_end: of an already measured jump.
+    func runAxis(fromNearEnd nearEndX: Double) -> RunAxis {
+        RunAxis(nearEndX: nearEndX, sign: nearEndX == xRange.0 ? 1 : -1)
     }
 }
 

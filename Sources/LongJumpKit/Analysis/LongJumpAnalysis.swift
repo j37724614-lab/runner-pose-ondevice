@@ -1,17 +1,18 @@
 import Foundation
 
-/// The whole long-jump analysis of one attempt: analysis.analyse_long_jump of the server.
+/// The whole long-jump analysis of one attempt: analysis.analyse_long_jump of the server with
+/// `landing_filmed=False`, the way its early result is made (early_result.py).
 ///
 /// Input is the pose of the camera that films board and pit (the pipeline's
-/// `pose/keypoints_2d.json`), its first video frame (board detection), the pit calibration the
-/// user marked (distance) and, optionally, a runner segmenter (nearest sand mark).  The result is
-/// the server's result document with the same keys; internal keys start with "_" (drawing data
-/// for the review overlay) and `publicResult` drops them, as long_jump_result.json does.
+/// `pose/keypoints_2d.json`), its first video frame (board detection), the pit calibration and take-off
+/// line the user marked and the runner's outlines around the landing (nearest sand mark).  The result is
+/// the server's result document with the same keys; internal keys start with "_" and `publicResult`
+/// drops them, as long_jump_result.json does.
 ///
 /// Differences from the server, all outside the numbers:
 /// - a pose-file error reads "pose: <reason>" without the file path;
-/// - there is no sand-mark cache (the phone segments once per analysis anyway);
-/// - the check images (landing_check.jpg, takeoff_check.jpg) are not drawn.
+/// - whether the sand visibly changed ("contact_evidence" of a found mark) is not known without pictures;
+/// - what the review video and the check images are drawn from ("_overlay") is not made.
 public enum LongJumpAnalysis {
     /// analysis.MIN_TRACK_FRAMES
     public static let minTrackFrames = 10
@@ -23,14 +24,16 @@ public enum LongJumpAnalysis {
     ///   - firstFrame: the video's first frame; nil when there is no video (then no board check
     ///     and no sand mark, as on the server).
     ///   - pit: the pit calibration; nil = no distance.
-    ///   - sandMarks: runner masks for the sand-mark search; nil while a video exists =
-    ///     "segmentation_unavailable" (the heel distance still stands).
+    ///   - confirmedLine: the take-off line the operator confirmed; nil = the board is looked for.
+    ///   - outlines: the runner around the landing; nil, or not all of the landing, while a video exists
+    ///     = "segmentation_unavailable" (the heel distance still stands).
     public static func analyse(
         keypointsJSON: Data,
         cameraIndex: Int? = nil,
         firstFrame: PixelImage? = nil,
         pit: PitCalibration? = nil,
-        sandMarks: RunnerMaskSource? = nil
+        confirmedLine: ConfirmedTakeoffLine? = nil,
+        outlines: RunnerMaskSource? = nil
     ) -> JSONObject {
         let full: PoseTrack
         do {
@@ -38,7 +41,9 @@ public enum LongJumpAnalysis {
         } catch {
             return trackingLost("pose: \(error)")
         }
-        return analyse(fullTrack: full, cameraIndex: cameraIndex, firstFrame: firstFrame, pit: pit, sandMarks: sandMarks)
+        return analyse(
+            fullTrack: full, cameraIndex: cameraIndex, firstFrame: firstFrame, pit: pit,
+            confirmedLine: confirmedLine, outlines: outlines)
     }
 
     /// Analyse one attempt from its (untrimmed) pose track.
@@ -47,7 +52,8 @@ public enum LongJumpAnalysis {
         cameraIndex: Int?,
         firstFrame: PixelImage? = nil,
         pit: PitCalibration? = nil,
-        sandMarks: RunnerMaskSource? = nil
+        confirmedLine: ConfirmedTakeoffLine? = nil,
+        outlines: RunnerMaskSource? = nil
     ) -> JSONObject {
         if full.count < minTrackFrames { return trackingLost("too_few_pose_frames") }
         let span = full.timestamps[full.count - 1] - full.timestamps[0]
@@ -56,10 +62,7 @@ public enum LongJumpAnalysis {
         let trim = JumpEventDetection.findTrimEnd(full)
         let track = full.until(trim.endIndex)
         let side = track.pitSide()
-        var board: BoardView?
-        if let firstFrame, let mask = BoardDetector.detectBoard(firstFrame).mask {
-            board = BoardView(mask: mask, line: BoardDetector.fitTakeoffLine(mask, pitSide: side))
-        }
+        let board = firstFrame.flatMap { takeoffBoard(in: $0, confirmedLine: confirmedLine, pit: pit, side: side) }
         var takeoffLine = board?.line
         let events = JumpEventDetection.detectJumpEvents(track, board: board, pitSide: side)
 
@@ -98,7 +101,7 @@ public enum LongJumpAnalysis {
         var (takeoff, takeoffDraw) = TakeoffCheck.assessTakeoff(
             track: track, events: events, board: board, runSide: side, homography: homography
         )
-        if takeoff == nil, let homography, let firstFrame, let pit,
+        if takeoff == nil, board == nil || board!.lineSource == "board", let homography, let firstFrame, let pit,
            let foot = track.takeoffFoot(events),
            let boardContact = events.boardContact, let tdIndex = track.indexByFrame()[boardContact],
            let toe = DistanceMeasurement.footPoint(track, index: tdIndex, side: foot, kind: .toe).point,
@@ -120,28 +123,24 @@ public enum LongJumpAnalysis {
 
         guard let homography, let pit else {
             result["warnings"] = .array(warnings.map(JSONValue.string))
-            result["_overlay"] = ResultOutput.overlayData(track: track, events: events, result: result, homography: nil)
             return result
         }
 
         // nearest sand mark (analysis._locate_sand_mark)
         var mark: SandMark?
         if firstFrame != nil, let landing = events.sandLanding {
-            if let sandMarks {
-                do {
-                    mark = try SandMarkFinder.findSandMark(
-                        track: track, sandLandingFrame: landing, runSide: side, masks: sandMarks
-                    )
-                } catch {
-                    warnings.append("sand_mark_failed: \(type(of: error))")
-                }
+            if let outlines, outlines.covers(landing...Swift.max(landing, track.frames[track.count - 1])) {
+                mark = SandMarkFinder.findSandMark(
+                    track: track, sandLandingFrame: landing, runSide: side, homography: homography, masks: outlines)
             } else {
                 warnings.append("segmentation_unavailable")
             }
         }
 
         // distance (analysis._finish_with_distance)
-        let measured = DistanceMeasurement.measureDistance(track: track, events: events, homography: homography, sandMark: mark)
+        let measured = DistanceMeasurement.measureDistance(
+            track: track, events: events, homography: homography, sandMark: mark, runSide: side,
+            searchedForMark: firstFrame != nil)
         result["distance"] = measured.distance ?? .null
         warnings += measured.warnings
         if let takeoffDraw, let takeoffLine, measured.distance != nil {
@@ -167,7 +166,6 @@ public enum LongJumpAnalysis {
             result["approach"] = Approach.approachProfile(result, homography: homography, fps: track.fps) ?? .null
         }
         result["warnings"] = .array(warnings.map(JSONValue.string))
-        result["_overlay"] = ResultOutput.overlayData(track: track, events: events, result: result, homography: homography)
         return result
     }
 
@@ -177,6 +175,18 @@ public enum LongJumpAnalysis {
     }
 
     // MARK: - Steps of analyse_long_jump
+
+    /// The take-off board in the first frame: the operator's line, else the board the picture shows, else
+    /// the one its corrected colours show.
+    static func takeoffBoard(
+        in image: PixelImage, confirmedLine: ConfirmedTakeoffLine?, pit: PitCalibration?, side: Side
+    ) -> BoardView? {
+        if let confirmed = BoardDetector.confirmedBoard(image, confirmedLine, pitSide: side) { return confirmed }
+        let mask = BoardDetector.detectBoard(image).mask ?? pit.flatMap {
+            BoardDetector.detectBoardColorCorrected(image, pitAnchors: $0.imagePoints, pitSide: side)
+        }
+        return mask.map { BoardView(mask: $0, line: BoardDetector.fitTakeoffLine($0, pitSide: side)) }
+    }
 
     /// analysis._tracking_lost
     static func trackingLost(_ warning: String) -> JSONObject {
@@ -214,20 +224,19 @@ public enum LongJumpAnalysis {
         }
     }
 
-    /// analysis._set_actual_distance_source: the pit-homography actual distance, replaced by the
-    /// board measurement when the take-off check has one.
+    /// analysis._set_actual_distance_source: the pit-homography actual distance, replaced by the take-off
+    /// check's own toe when there is one, so that the board loss (actual - official) is the toe-to-line the
+    /// check shows.  A line drawn by hand or a partly covered board only has the pit's metres.
     static func setActualDistanceSource(_ distance: inout JSONObject, takeoff: JSONValue?) {
         let actual = distance["actual_m"] ?? .null
         distance["actual_m_pit"] = actual
         distance["actual_source"] = actual.isNull ? .null : .string("pit_homography")
-        if let takeoff, let check = takeoff.objectValue, !check.isEmpty,
-           let toeToLine = check["toe_to_line_m"]?.doubleValue,
+        if let toeToLine = takeoff?["toe_to_line_m"]?.doubleValue ?? takeoff?["toe_to_line_m_pit"]?.doubleValue,
            let into = distance["landing_into_pit_m"]?.doubleValue,
            let offset = distance["board_offset_m"]?.doubleValue
         {
-            // the take-off toe measured against the board itself, not through the pit homography
             distance["actual_m"] = .double(PyRound.python(into + offset + toeToLine, 3))
-            distance["actual_source"] = check["line_source"] ?? .null
+            distance["actual_source"] = takeoff?["line_source"] ?? .null
         }
     }
 }

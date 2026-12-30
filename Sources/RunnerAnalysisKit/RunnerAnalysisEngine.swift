@@ -130,8 +130,9 @@ public actor RunnerAnalysisEngine {
     /// Fails when the runner is not in the video: a take must not be combined without a camera.
     /// Server's rules finish a long jump from its parts, not ``combine``. The camera at its pit (the
     /// one without a calibration) also writes a ``LandingPart``, for Server to measure the jump
-    /// while the rest goes on: the message of the completed `sync` event, which comes at any time after
-    /// the 2D, is that file's path. The event is `skipped` when there is no landing to send.
+    /// while the rest goes on, and with what this phone measured when the camera's `pit` is marked: the
+    /// message of the completed `sync` event, which comes at any time after the 2D, is that file's path.
+    /// The event is `skipped` when there is no landing to send.
     public func analyzeCamera(
         _ request: AnalysisRequest,
         into directory: URL
@@ -271,8 +272,9 @@ public actor RunnerAnalysisEngine {
         guard Self.isAtPit(request) else { return }
         guard let outliner else { return run.emit(.sync, .skipped, message: "No model for the runner's outline.") }
         do {
-            let video = try RunnerPose2DAdapter.videoURL(from: request.cameras[0].video.uri)
-            guard let part = try await LandingPart(poses: detected2D.frames, video: video, outliner: outliner) else {
+            guard let part = try await LandingPart(
+                poses: detected2D.frames, camera: request.cameras[0], outliner: outliner
+            ) else {
                 return run.emit(.sync, .skipped, message: "No landing was seen.")
             }
             let url = try part.write(into: directory, requestID: request.requestID)

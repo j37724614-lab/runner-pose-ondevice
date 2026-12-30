@@ -19,9 +19,7 @@ extension TakeoffCheck {
         image: PixelImage, toePx: SIMD2<Double>, homography: PitHomography, runSide: Side,
         boardOffsetM: Double = PitCalibration.defaultBoardOffsetM
     ) -> PartialBoard? {
-        let nearEnd = PitHomography.nearEndFromDirection(homography, runSide: runSide)
-        let farEnd = nearEnd == homography.xRange.0 ? homography.xRange.1 : homography.xRange.0
-        let intoPit = farEnd > nearEnd ? 1.0 : -1.0
+        let axis = homography.runAxis(toward: runSide)
         let (dx, above, below) = partialSearchPx
         let tx = toePx.x
         let ty = toePx.y
@@ -50,14 +48,14 @@ extension TakeoffCheck {
             }
             let edge = SIMD2(NP.mean(edgeX), NP.mean(rows) + Double(s.y))
             let lineX = homography.toWorld(edge).x
-            let offset = (nearEnd - lineX) * intoPit
+            let offset = -axis.intoPit(lineX)
             guard boardOffsetRangeM.0 <= offset && offset <= boardOffsetRangeM.1 else { continue }
             let score = Swift.abs(offset - boardOffsetM)
             if best == nil || score < best!.score {
                 best = PartialBoard(
                     score: score, edgePx: edge, lineWorldX: lineX,
                     bbox: [s.x, s.y, s.x + s.width, s.y + s.height],
-                    offsetM: offset, nearEnd: nearEnd, intoPit: intoPit
+                    offsetM: offset, nearEnd: axis.nearEndX, intoPit: axis.sign
                 )
             }
         }

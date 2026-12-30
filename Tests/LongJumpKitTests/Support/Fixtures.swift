@@ -6,7 +6,7 @@ import XCTest
 ///
 /// - Unit fixtures (committed, small): `Fixtures/unit/*.json`, from
 ///   scripts/longjump/make_unit_fixtures.py.
-/// - Real cases (gitignored, ~0.6 GB): `testdata/longjump/<case>/`, from
+/// - Real cases (gitignored, ~2 GB): `testdata/longjump/<case>/`, from
 ///   scripts/longjump/dump_longjump_fixtures.py.  `$LONGJUMP_FIXTURES` overrides the folder.
 ///   Tests that need them call `try LongJumpCase.all()`, which skips the test when the folder
 ///   is missing.
@@ -45,8 +45,6 @@ struct RecordedCall {
     var result: JSONValue
     /// Arguments the function changed in place, after the call.
     var after: JSONObject?
-    /// sand_mark._nearest_contact_in_batch only: the runner masks the segmenter returned.
-    var masks: [JSONValue]?
 
     /// Short function name ("find_flight").
     var name: String { String(fn.split(separator: ".").last ?? "") }
@@ -72,14 +70,18 @@ final class LongJumpCase {
         self.document = try Fixtures.readJSON(folder.appendingPathComponent("case.json"))
     }
 
-    /// Every case listed in index.json; skips the calling test when the fixtures are missing.
-    static func all(file: StaticString = #filePath, line: UInt = #line) throws -> [LongJumpCase] {
+    /// The recorded attempts of index.json, with `variants` also the changed ones (results only, no calls);
+    /// skips the calling test when the fixtures are missing.
+    static func all(
+        variants: Bool = false, file: StaticString = #filePath, line: UInt = #line
+    ) throws -> [LongJumpCase] {
         let index = Fixtures.casesRoot.appendingPathComponent("index.json")
         guard FileManager.default.fileExists(atPath: index.path) else {
             throw XCTSkip("no \(index.path): run scripts/longjump/dump_longjump_fixtures.py", file: file, line: line)
         }
         let cases = try XCTUnwrap(Fixtures.readJSON(index)["cases"]?.arrayValue)
-        return try cases.compactMap { $0["name"]?.stringValue }.map {
+        return try cases.filter { variants || $0["kind"]?.stringValue != "variant" }
+            .compactMap { $0["name"]?.stringValue }.map {
             try LongJumpCase(folder: Fixtures.casesRoot.appendingPathComponent($0))
         }
     }
@@ -94,6 +96,16 @@ final class LongJumpCase {
             worldPoints: pit["world_points"]!.arrayValue!.map { $0.point2 },
             boardOffsetM: pit["board_offset_m"]!.doubleValue!
         )
+    }
+
+    /// The take-off line the operator had confirmed.
+    var confirmedLine: ConfirmedTakeoffLine? { document["takeoff_line"].flatMap(ConfirmedTakeoffLine.init(fixture:)) }
+
+    /// The runner's outlines the server was given (nil when it had none).
+    func outlines() throws -> RecordedOutlines? {
+        let url = folder.appendingPathComponent("longjump/runner_outlines.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try RecordedOutlines(url)
     }
 
     /// The case's full pose track (pose/keypoints_2d.json, the server's camera).
@@ -137,8 +149,7 @@ final class LongJumpCase {
                 fn: call["fn"]!.stringValue!,
                 args: call["args"]?.objectValue ?? JSONObject(),
                 result: call["result"] ?? .null,
-                after: call["after"]?.objectValue,
-                masks: call["masks"]?.arrayValue
+                after: call["after"]?.objectValue
             )
         }
         cachedCalls = calls
@@ -153,6 +164,33 @@ final class LongJumpCase {
     /// analyse_long_jump's return value (internal "_" keys included).
     func result() throws -> JSONValue {
         try Fixtures.readJSON(folder.appendingPathComponent("result.json"))
+    }
+}
+
+/// longjump/runner_outlines.json (given_outlines.py), as the phone's RunnerOutlines holds it.
+struct RecordedOutlines: RunnerMaskSource {
+    private struct Document: Decodable {
+        struct Entry: Decodable {
+            var frame: Int
+            var roi: [Int]
+            var runs: [Int]?
+        }
+        var frames: [Entry]
+    }
+
+    private var entries: [Int: Document.Entry] = [:]
+
+    init(_ url: URL) throws {
+        for entry in try JSONDecoder().decode(Document.self, from: Data(contentsOf: url)).frames {
+            entries[entry.frame] = entry
+        }
+    }
+
+    func covers(_ frames: ClosedRange<Int>) -> Bool { frames.allSatisfy { entries[$0] != nil } }
+
+    func runnerMask(frame: Int) -> RunnerMask? {
+        guard let entry = entries[frame], let runs = entry.runs else { return nil }
+        return RunnerMask(roi: entry.roi, runs: runs)
     }
 }
 
@@ -243,8 +281,17 @@ extension JumpEvents {
 
 extension BoardView {
     init?(fixture value: JSONValue) {
-        guard value["$type"]?.stringValue == "BoardView", let mask = value["mask"]?.mask else { return nil }
-        self.init(mask: mask, line: value["line"].flatMap(TakeoffLine.init(fixture:)))
+        guard value["$type"]?.stringValue == "BoardView" else { return nil }
+        self.init(
+            mask: value["mask"]?.mask, line: value["line"].flatMap(TakeoffLine.init(fixture:)),
+            lineSource: value["line_source"]!.stringValue!)
+    }
+}
+
+extension ConfirmedTakeoffLine {
+    init?(fixture value: JSONValue) {
+        guard let source = value["source"]?.stringValue, let points = value["points"]?.arrayValue else { return nil }
+        self.init(source: source, points: points.map { SIMD2($0["x"]!.doubleValue!, $0["y"]!.doubleValue!) })
     }
 }
 

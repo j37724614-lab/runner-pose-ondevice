@@ -42,11 +42,33 @@ extension JumpEventDetection {
         }
     }
 
+    /// The ground's box bottom y2 is at most this x bbox height larger than the lowest foot point: the box
+    /// can also hold something in front of the feet, such as a cone.  The foot points lie inside the shoe,
+    /// so the box bottom usually is about 0.015 larger.
+    static let maxBoxBelowFootHeights = 0.03
+    static let footJointsOnGround = ["big_toe", "small_toe", "heel"]
+    static let minFootScore = 0.3
+
     /// Ground y2 of every frame, nil where neither side has frames (detection._ground_y_per_frame).
     static func groundYPerFrame(_ track: PoseTrack, rule: FlightRule) -> [Double?] {
-        let bottomY = track.bottomY
+        let bottomY = bottomYNearFeet(track)
         let reach = Swift.max(1, PyRound.toInt(rule.groundReachS * track.fps))
         return bottomY.indices.map { Runs.localGroundY(bottomY, index: $0, reach: reach) }
+    }
+
+    /// Box bottom y2 of every frame, limited by the feet (detection._bottom_y_near_feet); the box bottom
+    /// itself where no foot is seen.  Only for the ground: a foot outside the picture gets a wrong point,
+    /// which would pull a frame's own bottom up to the knees.
+    static func bottomYNearFeet(_ track: PoseTrack) -> [Double] {
+        let feet = Side.allCases.flatMap { side in
+            footJointsOnGround.compactMap { track.jointIndex["\(side.rawValue)_\($0)"] }
+        }
+        let heights = track.boxHeights
+        return track.bottomY.enumerated().map { index, bottom in
+            let seen = feet.filter { track.jointScores[index][$0] >= minFootScore }
+            let limit = NP.nanMax(seen.map { track.jointsXY[index][$0].y }) + maxBoxBelowFootHeights * heights[index]
+            return NP.nanMin([bottom, limit])
+        }
     }
 
     /// Index of the highest point (smallest y2) inside the flight [start, end)

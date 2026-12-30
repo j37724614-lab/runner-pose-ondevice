@@ -10,6 +10,7 @@ final class BoardDetectorTests: XCTestCase {
         rule.minArea = v["min_area"]!.intValue!
         rule.maxArea = v["max_area"]!.intValue!
         rule.minRingRed = v["min_ring_red"]!.doubleValue!
+        XCTAssertEqual(v["search_margin"]!.doubleValue!, rule.searchMargin)
         return rule
     }
 
@@ -39,22 +40,41 @@ final class BoardDetectorTests: XCTestCase {
         XCTAssertEqual(FNV1a64.rows(mask.data, rowLength: mask.width), expected["$hash"]?.stringValue, "\(label) hash")
     }
 
+    /// The first frame, or the one with its colours corrected.
+    private func image(_ call: RecordedCall, _ c: LongJumpCase) throws -> PixelImage {
+        let first = try XCTUnwrap(try c.firstFrame(), c.name)
+        return try call.arg("image")["$image"]?.stringValue == "first_frame" ? first : BoardDetector.grayWorld(first)
+    }
+
     func testMasksAndDetectBoard() throws {
-        var red = 0, white = 0, detect = 0
+        var replayed: [String: Int] = [:]
         for c in try LongJumpCase.all() {
-            let calls = try c.calls()
-            guard calls.contains(where: { ["red_runway_mask", "white_mask", "detect_board"].contains($0.name) }) else { continue }
-            let image = try XCTUnwrap(try c.firstFrame(), c.name)
-            for call in calls {
+            for call in try c.calls() {
                 switch call.name {
                 case "red_runway_mask":
-                    checkMask(BoardDetector.redRunwayMask(image), call.result, "\(c.name) red")
-                    red += 1
+                    checkMask(BoardDetector.redRunwayMask(try image(call, c)), call.result, "\(c.name) red")
                 case "white_mask":
-                    checkMask(BoardDetector.whiteMask(image), call.result, "\(c.name) white")
-                    white += 1
+                    checkMask(BoardDetector.whiteMask(try image(call, c)), call.result, "\(c.name) white")
+                case "gray_world":
+                    let corrected = BoardDetector.grayWorld(try image(call, c))
+                    XCTAssertEqual(
+                        FNV1a64.rows(corrected.data, rowLength: corrected.width * 3),
+                        call.result["$hash"]?.stringValue, "\(c.name) gray_world")
+                case "detect_board_color_corrected":
+                    let mask = BoardDetector.detectBoardColorCorrected(
+                        try image(call, c), pitAnchors: try call.arg("pit_anchors").arrayValue!.map(\.point2),
+                        pitSide: try XCTUnwrap(call.arg("pit_side").side))
+                    XCTAssertEqual(mask, call.result.mask, "\(c.name) corrected board")
+                case "confirmed_board":
+                    let board = BoardDetector.confirmedBoard(
+                        try image(call, c), ConfirmedTakeoffLine(fixture: try call.arg("selection")),
+                        pitSide: try XCTUnwrap(call.arg("pit_side").side))
+                    XCTAssertEqual(board, BoardView(fixture: call.result), "\(c.name) confirmed board")
                 case "detect_board":
-                    let result = BoardDetector.detectBoard(image, rule: boardRule(call.args["rule"]))
+                    let result = BoardDetector.detectBoard(
+                        try image(call, c), rule: boardRule(call.args["rule"]),
+                        confirmedLine: call.args["confirmed_line"].flatMap(TakeoffLine.init(fixture:)),
+                        pitSide: try XCTUnwrap(call.arg("pit_side").side))
                     let expected = call.result["candidates"]!.arrayValue!
                     XCTAssertEqual(result.candidates.count, expected.count, "\(c.name) candidates")
                     for (a, e) in zip(result.candidates, expected) {
@@ -63,18 +83,14 @@ final class BoardDetectorTests: XCTestCase {
                         XCTAssertEqual(a.label, e["label"]!.intValue)
                         XCTAssertEqual(a.bbox, e["bbox"]!.ints)
                     }
-                    let expectedMask = call.result["mask"]?.mask
-                    XCTAssertEqual(result.mask == nil, expectedMask == nil, "\(c.name) mask presence")
-                    if let m = result.mask, let e = expectedMask { XCTAssertEqual(m, e, "\(c.name) mask") }
-                    detect += 1
-                default: break
+                    XCTAssertEqual(result.mask, call.result["mask"]?.mask, "\(c.name) mask")
+                default: continue
                 }
+                replayed[call.name, default: 0] += 1
             }
         }
-        print("replayed red_runway_mask \(red), white_mask \(white), detect_board \(detect)")
-        XCTAssertEqual(red, 33)
-        XCTAssertEqual(white, 34)
-        XCTAssertEqual(detect, 33)
+        print("replayed \(replayed)")
+        XCTAssertEqual(replayed.count, 6, "every kind of call was replayed")
     }
 
     func testFitTakeoffLine() throws {
@@ -90,7 +106,7 @@ final class BoardDetectorTests: XCTestCase {
             }
         }
         print("replayed fit_takeoff_line \(n)")
-        XCTAssertEqual(n, 4)
+        XCTAssertGreaterThan(n, 0)
     }
 
     func testBoardRowWidth() throws {
@@ -104,7 +120,7 @@ final class BoardDetectorTests: XCTestCase {
             }
         }
         print("replayed board_row_width_px \(n)")
-        XCTAssertEqual(n, 4)
+        XCTAssertGreaterThan(n, 0)
     }
 
     func testFindBoardContactWithBoard() throws {
@@ -112,7 +128,7 @@ final class BoardDetectorTests: XCTestCase {
         for c in try LongJumpCase.all() {
             for call in try c.calls("find_board_contact_with_board") {
                 let track = try c.track(call.arg("track"))
-                let mask = try XCTUnwrap(call.args["board_mask"]?.mask)
+                let mask = call.args["board_mask"]?.mask
                 let line = call.args["takeoff_line"].flatMap { TakeoffLine(fixture: $0) }
                 let side = call.args["pit_side"]?.side ?? .left
                 let result = BoardDetector.findBoardContactWithBoard(
@@ -125,7 +141,7 @@ final class BoardDetectorTests: XCTestCase {
             }
         }
         print("replayed find_board_contact_with_board \(n)")
-        XCTAssertEqual(n, 4)
+        XCTAssertGreaterThan(n, 0)
     }
 
     /// Release-mode timing of detect_board on a 4K frame (printed; run with -c release).

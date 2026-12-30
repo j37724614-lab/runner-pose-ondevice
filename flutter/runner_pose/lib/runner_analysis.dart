@@ -54,6 +54,28 @@ class LocalAnalysisCalibration {
   final bool imagePointsNormalized;
 }
 
+/// The sand pit and the take-off line as marked on a long jump's pit camera, for the engine to measure
+/// the jump. The image points and the line are 0...1 fractions of the video frame.
+class LocalAnalysisPit {
+  const LocalAnalysisPit({
+    required this.imagePoints,
+    required this.worldPointsM,
+    this.boardOffsetM,
+    this.takeoffLine,
+    this.takeoffLineSource,
+  });
+
+  final List<LocalAnalysisPoint> imagePoints;
+  final List<LocalAnalysisPoint> worldPointsM;
+
+  /// From the take-off line to the sand; null: the rules' default.
+  final double? boardOffsetM;
+  final List<LocalAnalysisPoint>? takeoffLine;
+
+  /// `manual` or `candidate`, with [takeoffLine].
+  final String? takeoffLineSource;
+}
+
 class LocalAnalysisKinematicsPolicy {
   const LocalAnalysisKinematicsPolicy({
     this.speedMode = LocalAnalysisSpeedMode.auto,
@@ -77,6 +99,7 @@ class LocalAnalysisVideo {
     required this.height,
     required this.rotationDegrees,
     this.calibration,
+    this.pit,
   });
 
   final int cameraIndex;
@@ -86,6 +109,9 @@ class LocalAnalysisVideo {
   final int height;
   final int rotationDegrees;
   final LocalAnalysisCalibration? calibration;
+
+  /// Instead of [calibration], of the camera that films a long jump's pit.
+  final LocalAnalysisPit? pit;
 }
 
 class LocalAnalysisRequest {
@@ -346,9 +372,27 @@ RunnerAnalysisRequestMessage _requestMessage(LocalAnalysisRequest request) =>
                     ),
                   null => null,
                 },
+                pit: switch (video.pit) {
+                  final pit? => RunnerAnalysisPitMessage(
+                      imagePoints: _points(pit.imagePoints),
+                      worldPointsM: _points(pit.worldPointsM),
+                      boardOffsetM: pit.boardOffsetM,
+                      takeoffLine: switch (pit.takeoffLine) {
+                        final line? => _points(line),
+                        null => null,
+                      },
+                      takeoffLineSource: pit.takeoffLineSource,
+                    ),
+                  null => null,
+                },
               ))
           .toList(growable: false),
     );
+
+List<RunnerAnalysisPointMessage?> _points(List<LocalAnalysisPoint> points) => [
+      for (final point in points)
+        RunnerAnalysisPointMessage(x: point.x, y: point.y),
+    ];
 
 LocalAnalysisEvent _event(RunnerAnalysisEventMessage event) =>
     LocalAnalysisEvent(

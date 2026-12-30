@@ -13,17 +13,18 @@ final class PitAndDistanceTests: XCTestCase {
         XCTAssertTrue(diffs.isEmpty, "\(label): \(diffs.prefix(5))")
     }
 
-    func testNearEndFromDirection() throws {
+    func testRunAxis() throws {
         var n = 0
         for c in try LongJumpCase.all() {
-            for call in try c.calls("near_end_from_direction") {
+            for call in try c.calls("run_axis") {
                 let h = try XCTUnwrap(homography(fixture: call.args["homography"]))
-                let side = try XCTUnwrap(call.arg("run_side").side)
-                XCTAssertEqual(PitHomography.nearEndFromDirection(h, runSide: side), call.result.doubleValue, c.name)
+                let axis = h.runAxis(toward: try XCTUnwrap(call.arg("run_side").side))
+                XCTAssertEqual(axis.nearEndX, call.result["near_end_x"]?.doubleValue, c.name)
+                XCTAssertEqual(axis.sign, call.result["sign"]?.doubleValue, c.name)
                 n += 1
             }
         }
-        print("REPLAYED near_end_from_direction \(n)")
+        print("REPLAYED run_axis \(n)")
     }
 
     func testMeasureDistance() throws {
@@ -35,7 +36,9 @@ final class PitAndDistanceTests: XCTestCase {
                 let h = try XCTUnwrap(homography(fixture: call.args["homography"]))
                 let mark = call.args["sand_mark"].flatMap { SandMark(fixture: $0) }
                 let (distance, warnings) = DistanceMeasurement.measureDistance(
-                    track: track, events: events, homography: h, sandMark: mark)
+                    track: track, events: events, homography: h, sandMark: mark,
+                    runSide: try XCTUnwrap(call.arg("run_side").side),
+                    searchedForMark: try XCTUnwrap(call.arg("temporal_contact").boolValue))
                 let expected = try XCTUnwrap(call.result.arrayValue)
                 assertJSON(distance ?? .null, expected[0], "\(c.name) distance", tolerance: 0)
                 XCTAssertEqual(warnings, expected[1].arrayValue?.compactMap(\.stringValue), c.name)
@@ -184,21 +187,6 @@ final class PitAndDistanceTests: XCTestCase {
             }
         }
         print("REPLAYED _check_board_line_against_pit \(n)")
-    }
-
-    func testOverlayData() throws {
-        var n = 0
-        for c in try LongJumpCase.all() {
-            for call in try c.calls("overlay_data") {
-                let h = try homography(fixture: call.args["homography"])
-                let data = ResultOutput.overlayData(
-                    track: try c.track(call.arg("track")), events: try XCTUnwrap(JumpEvents(fixture: call.arg("events"))),
-                    result: jsonObject(call.args["result"]), homography: h)
-                assertJSON(data, call.result, c.name, tolerance: 0)
-                n += 1
-            }
-        }
-        print("REPLAYED overlay_data \(n); worst homography world diff \(homographyWorstWorld)")
     }
 
     func testPublicResult() throws {

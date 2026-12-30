@@ -362,7 +362,10 @@ private extension RunnerPosePlugin {
                     frameCount: frameCount,
                     rotationDegrees: Int(video.rotationDegrees)
                 ),
-                calibration: calibration
+                calibration: calibration,
+                pit: try mapPit(
+                    video.pit, frameWidth: Double(dimensions.width), frameHeight: Double(dimensions.height)
+                )
             ))
         }
 
@@ -419,6 +422,29 @@ private extension RunnerPosePlugin {
             appropriateFor: nil,
             create: true
         ).appendingPathComponent("RunnerAnalysisResults", isDirectory: true)
+    }
+
+    static func mapPit(
+        _ message: RunnerAnalysisPitMessage?,
+        frameWidth: Double,
+        frameHeight: Double
+    ) throws -> AnalysisPit? {
+        guard let message else { return nil }
+        let image = message.imagePoints.compactMap { $0 }
+        let world = message.worldPointsM.compactMap { $0 }
+        guard image.count >= 4, image.count == world.count else {
+            throw BridgeError.invalidCalibration("The pit needs four or more points, each with its place in metres.")
+        }
+        var line: AnalysisPit.TakeoffLine?
+        if let source = message.takeoffLineSource, let ends = message.takeoffLine {
+            line = .init(source: source, points: ends.compactMap { $0 }.map { AnalysisPoint(x: $0.x, y: $0.y) })
+        }
+        return AnalysisPit(
+            imagePoints: image.map { AnalysisPoint(x: $0.x * frameWidth, y: $0.y * frameHeight) },
+            worldPointsM: world.map { AnalysisPoint(x: $0.x, y: $0.y) },
+            boardOffsetM: message.boardOffsetM,
+            takeoffLine: line
+        )
     }
 
     static func mapCalibration(

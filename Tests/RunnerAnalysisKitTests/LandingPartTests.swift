@@ -1,4 +1,5 @@
 import Foundation
+import LongJumpKit
 import RunnerPoseKit
 import XCTest
 @testable import RunnerAnalysisKit
@@ -84,7 +85,7 @@ final class LandingPartTests: XCTestCase {
 
     func testAPartIsReadBackAsItWas() async throws {
         let poses = SyntheticJump.poses()
-        let made = try await LandingPart(poses: poses, video: Self.video, outliner: SquareOutlines())
+        let made = try await LandingPart(poses: poses, camera: Self.camera(), outliner: SquareOutlines())
         let part = try XCTUnwrap(made)
         let url = try part.write(into: directory.appendingPathComponent("parts"), requestID: UUID())
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -105,7 +106,73 @@ final class LandingPartTests: XCTestCase {
         XCTAssertEqual((piece["data"] as? String).flatMap { Data(base64Encoded: $0) }, part.video.pieces[0].data)
     }
 
+    /// 100 px of the synthetic jump's picture are a metre, the sand begins at x = 1500; the foot stands at
+    /// x = 1250 and lands at x = 1700. The line decides the foul, the measured offset the distance.
+    func testThePhoneMeasuresTheJumpFromTheMarkedPit() async throws {
+        var poses = SyntheticJump.poses()
+        for frame in SyntheticJump.takeoff - 10..<SyntheticJump.takeoff + 4 { // the foot stands on the board
+            for (joint, name) in AnalysisCoordinateSystem.wholeBody23JointOrder.enumerated()
+            where ["left_ankle", "left_big_toe", "left_small_toe", "left_heel"].contains(name) {
+                poses[frame].joints[joint].x = 1250
+                poses[frame].joints[joint].y = 700
+            }
+        }
+        let jumper = poses
+        func measured(lineAt x: Double) async throws -> JSONValue? {
+            let pit = AnalysisPit(
+                imagePoints: [[1500, 600], [1900, 600], [1900, 800], [1500, 800]].map { AnalysisPoint(x: $0[0], y: $0[1]) },
+                worldPointsM: [[0, 0], [4, 0], [4, 2], [0, 2]].map { AnalysisPoint(x: $0[0], y: $0[1]) },
+                boardOffsetM: 2.5,
+                takeoffLine: .init(source: "manual", points: [0.5, 0.75].map { AnalysisPoint(x: x / 1920, y: $0) })
+            )
+            let part = try await LandingPart(
+                poses: jumper, camera: Self.camera(pit), outliner: SquareOutlines(),
+                firstPicture: { _ in Self.grayPicture }
+            )
+            let url = try XCTUnwrap(part).write(into: directory, requestID: UUID())
+            // where the App reads it
+            return try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: url))["result"]
+        }
+        let jump = try await measured(lineAt: 1270)
+        XCTAssertEqual(jump?["status"], "jump")
+        XCTAssertEqual(jump?["headline_m"]?.doubleValue, 4.5)
+        let foul = try await measured(lineAt: 1230)
+        XCTAssertEqual(foul?["status"], "foul")
+        XCTAssertEqual(foul?["headline_m"]?.doubleValue, 4.5)
+    }
+
+    func testTheLandingIsSentEvenWhenThePhoneCannotMeasureIt() async throws {
+        let pit = AnalysisPit(imagePoints: [], worldPointsM: [])
+        let unmarked = try await LandingPart(
+            poses: SyntheticJump.poses(), camera: Self.camera(), outliner: SquareOutlines(),
+            firstPicture: { _ in Self.grayPicture }
+        )
+        let unreadable = try await LandingPart(
+            poses: SyntheticJump.poses(), camera: Self.camera(pit), outliner: SquareOutlines(),
+            firstPicture: { throw RunnerPoseError.videoUnreadable($0) }
+        )
+        for part in [unmarked, unreadable] {
+            XCTAssertEqual(part?.outlines.frames.isEmpty, false)
+            XCTAssertNil(try XCTUnwrap(part).result)
+        }
+    }
+
     // MARK: Fixtures
+
+    private static let grayPicture = PixelImage(
+        width: 1920, height: 1080, layout: .bgr, data: [UInt8](repeating: 128, count: 1920 * 1080 * 3)
+    )
+
+    private static func camera(_ pit: AnalysisPit? = nil) -> AnalysisCamera {
+        AnalysisCamera(
+            cameraIndex: 1,
+            video: AnalysisVideo(
+                uri: video.path, sha256: String(repeating: "0", count: 64), fps: 60, width: 1920, height: 1080,
+                frameCount: 280, rotationDegrees: 0
+            ),
+            pit: pit
+        )
+    }
 
     private static func fixture(_ name: String) -> URL {
         Bundle.module.resourceURL!.appendingPathComponent("Fixtures/video_excerpt/\(name)")

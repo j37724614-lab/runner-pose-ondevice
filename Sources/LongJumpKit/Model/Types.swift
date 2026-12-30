@@ -42,9 +42,11 @@ public struct BoardContactSelection: Sendable, Equatable {
     }
 }
 
-/// Take-off position against the board: "BEFORE_BOARD" / "ON_BOARD" / "OVER_LINE".
+/// Take-off position against the board: "BEFORE_BOARD" / "ON_BOARD" / "OVER_LINE", or "BEFORE_LINE"
+/// when only the line is known.
 public enum TakeoffPosition: String, Sendable, Codable {
     case beforeBoard = "BEFORE_BOARD"
+    case beforeLine = "BEFORE_LINE"
     case onBoard = "ON_BOARD"
     case overLine = "OVER_LINE"
 }
@@ -159,14 +161,31 @@ public struct BoardDetection: Sendable, Equatable {
     }
 }
 
-/// detection.BoardView: a detected board, its mask and (when fitted) its take-off line.
+/// detection.BoardView: the take-off board, its mask (nil when the operator only drew the line) and
+/// (when fitted) its take-off line.
 public struct BoardView: Sendable, Equatable {
-    public var mask: BinaryMask
+    public var mask: BinaryMask?
     public var line: TakeoffLine?
+    /// "board", or "confirmed_candidate" / "confirmed_manual" for the operator's line.
+    public var lineSource: String
 
-    public init(mask: BinaryMask, line: TakeoffLine?) {
+    public init(mask: BinaryMask?, line: TakeoffLine?, lineSource: String = "board") {
         self.mask = mask
         self.line = line
+        self.lineSource = lineSource
+    }
+}
+
+/// The take-off line the operator confirmed on the video's first frame: two points as fractions of the
+/// frame's width and height.
+public struct ConfirmedTakeoffLine: Sendable, Equatable {
+    /// "candidate": the board the App had found; "manual": drawn by hand.
+    public var source: String
+    public var points: [SIMD2<Double>]
+
+    public init(source: String, points: [SIMD2<Double>]) {
+        self.source = source
+        self.points = points
     }
 }
 
@@ -193,7 +212,7 @@ public struct SandMark: Sendable, Equatable {
     public var frame: Int
     /// (x, y) in the source frame.
     public var imagePx: SIMD2<Int>
-    /// Nearest confident joint (naming only).
+    /// The joint whose body part touched the sand (naming only).
     public var joint: String?
     public var bodyPart: String?
     public var framesSearched: Int

@@ -103,7 +103,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RunnerAnalysisKitTests",
-            dependencies: ["RunnerAnalysisKit", "RunnerPoseKit"],
+            dependencies: ["RunnerAnalysisKit", "RunnerPoseKit", "LongJumpKit"],
             // Server outputs the ports are checked against, e.g.
             // scripts/parity/dump_keypoint_cleanup_fixture.py.
             resources: [.copy("Fixtures")]

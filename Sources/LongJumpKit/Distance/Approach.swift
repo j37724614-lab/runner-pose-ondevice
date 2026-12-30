@@ -19,6 +19,7 @@ public struct FootContact: Sendable, Equatable {
             "frame": .int(frame),
             "start_index": .int(startIndex),
             "start_frame": .int(startFrame),
+            "end_index": .int(endIndex),
             "time_s": .double(timeS),
             "image_px": .array([.double(imagePx.x), .double(imagePx.y)]),
         ])
@@ -30,17 +31,44 @@ public enum Approach {
     /// Body heights/s: "foot still", the same level as the toe-off rule.
     public static let stanceSpeed = 1.15
     public static let minStanceFrames = 2
+    /// Two still runs of the same foot at most this many frames apart are one stance (a keypoint glitch
+    /// or a speed blip split it).
+    public static let maxStanceGapFrames = 2
     /// Last 4 contacts before the line = 3 strides.
     public static let approachContacts = 4
+
+    /// approach.merge_close_runs: runs with gaps of at most `maxGap` frames between them joined.
+    static func mergeCloseRuns(_ runs: [Range<Int>], maxGap: Int) -> [Range<Int>] {
+        var merged: [Range<Int>] = []
+        for run in runs {
+            if let last = merged.last, run.lowerBound - last.upperBound <= maxGap {
+                merged[merged.count - 1] = last.lowerBound..<run.upperBound
+            } else {
+                merged.append(run)
+            }
+        }
+        return merged
+    }
+
+    /// approach._stance_index: the middle frame of the stance, or the nearest frame to it (the earlier of
+    /// two) whose toe was not a repaired glitch.
+    static func stanceIndex(_ run: Range<Int>, repaired: [Bool]) -> Int {
+        let middle = (run.lowerBound + run.upperBound - 1) / 2
+        return run.filter { !repaired[$0] }.min { (Swift.abs($0 - middle), $0) < (Swift.abs($1 - middle), $1) } ?? middle
+    }
 
     /// approach.foot_contacts: runs where the toe centre is still, at the run's middle frame.
     public static func footContacts(_ track: PoseTrack) -> [FootContact] {
         var contacts: [FootContact] = []
         for side in [Side.left, Side.right] {
             let still = track.toeCenterSpeed2DPerS(side).map { $0 < stanceSpeed }
-            for run in Runs.trueRuns(still, minLength: minStanceFrames) {
+            let repaired = track.repairedToeCenters(side).repaired
+            // only real stance runs are joined: two one-frame speed dips are not a contact
+            let runs = mergeCloseRuns(
+                Runs.trueRuns(still, minLength: minStanceFrames), maxGap: maxStanceGapFrames)
+            for run in runs {
                 let start = run.lowerBound, end = run.upperBound
-                let index = (start + end - 1) / 2
+                let index = stanceIndex(run, repaired: repaired)
                 guard let point = DistanceMeasurement.footPoint(track, index: index, side: side, kind: .toe).point else {
                     continue
                 }
@@ -113,8 +141,7 @@ public enum Approach {
     public static func approachProfile(_ result: JSONObject, homography: PitHomography, fps: Double) -> JSONValue? {
         let distance = result["distance"]?.objectValue ?? JSONObject()
         guard let nearEnd = distance["pit_near_end_x_m"]?.doubleValue else { return nil }
-        let farEnd = nearEnd == homography.xRange.0 ? homography.xRange.1 : homography.xRange.0
-        let direction = farEnd > nearEnd ? 1.0 : -1.0
+        let axis = homography.runAxis(fromNearEnd: nearEnd)
         let offset = homography.calibration.boardOffsetM
 
         func point(_ value: JSONValue?) -> SIMD2<Double> {
@@ -122,7 +149,7 @@ public enum Approach {
             return SIMD2(xs[0], xs[1])
         }
         func fromLine(_ imagePx: SIMD2<Double>) -> Double {
-            (homography.toWorld(imagePx).x - nearEnd) * direction + offset
+            axis.intoPit(homography.toWorld(imagePx).x) + offset
         }
 
         var contacts: [JSONValue] = result["_approach_contacts"]?.arrayValue ?? []

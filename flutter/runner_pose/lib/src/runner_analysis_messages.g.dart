@@ -131,6 +131,49 @@ class RunnerAnalysisCalibrationMessage {
   }
 }
 
+/// The sand pit and take-off line marked on a long jump's pit camera.
+class RunnerAnalysisPitMessage {
+  RunnerAnalysisPitMessage({
+    required this.imagePoints,
+    required this.worldPointsM,
+    this.boardOffsetM,
+    this.takeoffLine,
+    this.takeoffLineSource,
+  });
+
+  /// 0...1 fractions of the oriented video frame, as takeoffLine.
+  List<RunnerAnalysisPointMessage?> imagePoints;
+
+  List<RunnerAnalysisPointMessage?> worldPointsM;
+
+  double? boardOffsetM;
+
+  List<RunnerAnalysisPointMessage?>? takeoffLine;
+
+  String? takeoffLineSource;
+
+  Object encode() {
+    return <Object?>[
+      imagePoints,
+      worldPointsM,
+      boardOffsetM,
+      takeoffLine,
+      takeoffLineSource,
+    ];
+  }
+
+  static RunnerAnalysisPitMessage decode(Object result) {
+    result as List<Object?>;
+    return RunnerAnalysisPitMessage(
+      imagePoints: (result[0] as List<Object?>?)!.cast<RunnerAnalysisPointMessage?>(),
+      worldPointsM: (result[1] as List<Object?>?)!.cast<RunnerAnalysisPointMessage?>(),
+      boardOffsetM: result[2] as double?,
+      takeoffLine: (result[3] as List<Object?>?)?.cast<RunnerAnalysisPointMessage?>(),
+      takeoffLineSource: result[4] as String?,
+    );
+  }
+}
+
 class RunnerAnalysisKinematicsPolicyMessage {
   RunnerAnalysisKinematicsPolicyMessage({
     required this.speedMode,
@@ -176,6 +219,7 @@ class RunnerAnalysisVideoMessage {
     required this.height,
     required this.rotationDegrees,
     this.calibration,
+    this.pit,
   });
 
   int cameraIndex;
@@ -192,6 +236,8 @@ class RunnerAnalysisVideoMessage {
 
   RunnerAnalysisCalibrationMessage? calibration;
 
+  RunnerAnalysisPitMessage? pit;
+
   Object encode() {
     return <Object?>[
       cameraIndex,
@@ -201,6 +247,7 @@ class RunnerAnalysisVideoMessage {
       height,
       rotationDegrees,
       calibration,
+      pit,
     ];
   }
 
@@ -214,6 +261,7 @@ class RunnerAnalysisVideoMessage {
       height: result[4]! as int,
       rotationDegrees: result[5]! as int,
       calibration: result[6] as RunnerAnalysisCalibrationMessage?,
+      pit: result[7] as RunnerAnalysisPitMessage?,
     );
   }
 }
@@ -366,14 +414,17 @@ class _RunnerAnalysisHostApiCodec extends StandardMessageCodec {
     } else if (value is RunnerAnalysisKinematicsPolicyMessage) {
       buffer.putUint8(129);
       writeValue(buffer, value.encode());
-    } else if (value is RunnerAnalysisPointMessage) {
+    } else if (value is RunnerAnalysisPitMessage) {
       buffer.putUint8(130);
       writeValue(buffer, value.encode());
-    } else if (value is RunnerAnalysisRequestMessage) {
+    } else if (value is RunnerAnalysisPointMessage) {
       buffer.putUint8(131);
       writeValue(buffer, value.encode());
-    } else if (value is RunnerAnalysisVideoMessage) {
+    } else if (value is RunnerAnalysisRequestMessage) {
       buffer.putUint8(132);
+      writeValue(buffer, value.encode());
+    } else if (value is RunnerAnalysisVideoMessage) {
+      buffer.putUint8(133);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -388,10 +439,12 @@ class _RunnerAnalysisHostApiCodec extends StandardMessageCodec {
       case 129: 
         return RunnerAnalysisKinematicsPolicyMessage.decode(readValue(buffer)!);
       case 130: 
-        return RunnerAnalysisPointMessage.decode(readValue(buffer)!);
+        return RunnerAnalysisPitMessage.decode(readValue(buffer)!);
       case 131: 
-        return RunnerAnalysisRequestMessage.decode(readValue(buffer)!);
+        return RunnerAnalysisPointMessage.decode(readValue(buffer)!);
       case 132: 
+        return RunnerAnalysisRequestMessage.decode(readValue(buffer)!);
+      case 133: 
         return RunnerAnalysisVideoMessage.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);

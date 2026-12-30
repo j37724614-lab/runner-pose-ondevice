@@ -137,6 +137,44 @@ struct RunnerAnalysisCalibrationMessage {
   }
 }
 
+/// The sand pit and take-off line marked on a long jump's pit camera.
+///
+/// Generated class from Pigeon that represents data sent in messages.
+struct RunnerAnalysisPitMessage {
+  /// 0...1 fractions of the oriented video frame, as takeoffLine.
+  var imagePoints: [RunnerAnalysisPointMessage?]
+  var worldPointsM: [RunnerAnalysisPointMessage?]
+  var boardOffsetM: Double? = nil
+  var takeoffLine: [RunnerAnalysisPointMessage?]? = nil
+  var takeoffLineSource: String? = nil
+
+  // swift-format-ignore: AlwaysUseLowerCamelCase
+  static func fromList(_ __pigeon_list: [Any?]) -> RunnerAnalysisPitMessage? {
+    let imagePoints = __pigeon_list[0] as! [RunnerAnalysisPointMessage?]
+    let worldPointsM = __pigeon_list[1] as! [RunnerAnalysisPointMessage?]
+    let boardOffsetM: Double? = nilOrValue(__pigeon_list[2])
+    let takeoffLine: [RunnerAnalysisPointMessage?]? = nilOrValue(__pigeon_list[3])
+    let takeoffLineSource: String? = nilOrValue(__pigeon_list[4])
+
+    return RunnerAnalysisPitMessage(
+      imagePoints: imagePoints,
+      worldPointsM: worldPointsM,
+      boardOffsetM: boardOffsetM,
+      takeoffLine: takeoffLine,
+      takeoffLineSource: takeoffLineSource
+    )
+  }
+  func toList() -> [Any?] {
+    return [
+      imagePoints,
+      worldPointsM,
+      boardOffsetM,
+      takeoffLine,
+      takeoffLineSource,
+    ]
+  }
+}
+
 /// Generated class from Pigeon that represents data sent in messages.
 struct RunnerAnalysisKinematicsPolicyMessage {
   var speedMode: String
@@ -177,6 +215,7 @@ struct RunnerAnalysisVideoMessage {
   var height: Int64
   var rotationDegrees: Int64
   var calibration: RunnerAnalysisCalibrationMessage? = nil
+  var pit: RunnerAnalysisPitMessage? = nil
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
   static func fromList(_ __pigeon_list: [Any?]) -> RunnerAnalysisVideoMessage? {
@@ -187,6 +226,7 @@ struct RunnerAnalysisVideoMessage {
     let height = __pigeon_list[4] is Int64 ? __pigeon_list[4] as! Int64 : Int64(__pigeon_list[4] as! Int32)
     let rotationDegrees = __pigeon_list[5] is Int64 ? __pigeon_list[5] as! Int64 : Int64(__pigeon_list[5] as! Int32)
     let calibration: RunnerAnalysisCalibrationMessage? = nilOrValue(__pigeon_list[6])
+    let pit: RunnerAnalysisPitMessage? = nilOrValue(__pigeon_list[7])
 
     return RunnerAnalysisVideoMessage(
       cameraIndex: cameraIndex,
@@ -195,7 +235,8 @@ struct RunnerAnalysisVideoMessage {
       width: width,
       height: height,
       rotationDegrees: rotationDegrees,
-      calibration: calibration
+      calibration: calibration,
+      pit: pit
     )
   }
   func toList() -> [Any?] {
@@ -207,6 +248,7 @@ struct RunnerAnalysisVideoMessage {
       height,
       rotationDegrees,
       calibration,
+      pit,
     ]
   }
 }
@@ -336,10 +378,12 @@ private class RunnerAnalysisHostApiCodecReader: FlutterStandardReader {
     case 129:
       return RunnerAnalysisKinematicsPolicyMessage.fromList(self.readValue() as! [Any?])
     case 130:
-      return RunnerAnalysisPointMessage.fromList(self.readValue() as! [Any?])
+      return RunnerAnalysisPitMessage.fromList(self.readValue() as! [Any?])
     case 131:
-      return RunnerAnalysisRequestMessage.fromList(self.readValue() as! [Any?])
+      return RunnerAnalysisPointMessage.fromList(self.readValue() as! [Any?])
     case 132:
+      return RunnerAnalysisRequestMessage.fromList(self.readValue() as! [Any?])
+    case 133:
       return RunnerAnalysisVideoMessage.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
@@ -355,14 +399,17 @@ private class RunnerAnalysisHostApiCodecWriter: FlutterStandardWriter {
     } else if let value = value as? RunnerAnalysisKinematicsPolicyMessage {
       super.writeByte(129)
       super.writeValue(value.toList())
-    } else if let value = value as? RunnerAnalysisPointMessage {
+    } else if let value = value as? RunnerAnalysisPitMessage {
       super.writeByte(130)
       super.writeValue(value.toList())
-    } else if let value = value as? RunnerAnalysisRequestMessage {
+    } else if let value = value as? RunnerAnalysisPointMessage {
       super.writeByte(131)
       super.writeValue(value.toList())
-    } else if let value = value as? RunnerAnalysisVideoMessage {
+    } else if let value = value as? RunnerAnalysisRequestMessage {
       super.writeByte(132)
+      super.writeValue(value.toList())
+    } else if let value = value as? RunnerAnalysisVideoMessage {
+      super.writeByte(133)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)

@@ -9,7 +9,7 @@
 | `RunnerPoseKit` | HRNet 基準已在 iPhone 跑通。Server 的 Mix B 已轉 Core ML 並接入 Local，待 Mac／iPhone 推論與數值驗收。 |
 | `RunnerAnalysisKit` | 單影片 Local 選檔、分析、同步與結果頁有真機驗收紀錄。3D Core ML 推論已在真機執行，速度與步態已實作並輸出成果檔，仍待同輸入 Server 比對。 |
 | Flutter iOS plugin | 主 App 使用 Pigeon 型別化 `RunnerAnalysis` API，傳遞檔案路徑、分析結果路徑、進度和取消。 |
-| `LongJumpKit` | 純 Swift 跳遠核心已完成。2026-12-05 在 Linux 重跑 53 項測試，含 33 案完整 Server 結果重播。App 接線與手機沙痕分割待完成。 |
+| `LongJumpKit` | 純 Swift 跳遠規則，2026-12-30 更新到 Server 的版本，Linux 上 486 案和 Server 結果相同。已接進引擎和 App（拍沙坑的手機自己算距離和犯規），待 Mac 編譯和實機驗證。 |
 | BenchApp | 原生 2D benchmark 與 Local bundle 驗證工具。效能紀錄目前以既有 Debug 真機資料為主。 |
 
 ## Mac 與 iOS

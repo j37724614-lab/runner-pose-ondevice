@@ -170,6 +170,24 @@ void main() {
             roiY: [700, 900],
           ),
         ),
+        LocalAnalysisVideo(
+          cameraIndex: 1,
+          path: '/tmp/pit.mov',
+          fps: 60,
+          width: 0,
+          height: 0,
+          rotationDegrees: 0,
+          pit: LocalAnalysisPit(
+            imagePoints: [LocalAnalysisPoint(0.2, 0.5)],
+            worldPointsM: [LocalAnalysisPoint(9, 2.75)],
+            boardOffsetM: 1.5,
+            takeoffLine: [
+              LocalAnalysisPoint(0.7, 0.5),
+              LocalAnalysisPoint(0.72, 0.6)
+            ],
+            takeoffLineSource: 'manual',
+          ),
+        ),
       ],
     ));
     final completed = expectLater(
@@ -192,19 +210,27 @@ void main() {
     expect(nativeRequest!.kinematicsPolicy.butterworthCutoffHz, 4);
     expect(nativeRequest!.kinematicsPolicy.flatInterpolationEpsilonM, 0.002);
     expect(nativeRequest!.kinematicsPolicy.laneWidthM, 1.25);
-    expect(nativeRequest!.videos.single!.path, '/tmp/input.mov');
-    expect(nativeRequest!.videos.single!.rotationDegrees, 90);
-    expect(nativeRequest!.videos.single!.calibration!.distanceM, 20);
+    final video = nativeRequest!.videos.first!;
+    expect(video.path, '/tmp/input.mov');
+    expect(video.rotationDegrees, 90);
+    expect(video.calibration!.distanceM, 20);
     expect(
-      nativeRequest!.videos.single!.calibration!.homographyImagePoints,
+      video.calibration!.homographyImagePoints,
       hasLength(4),
     );
-    expect(nativeRequest!.videos.single!.calibration!.roiX, [100, 1800]);
-    expect(nativeRequest!.videos.single!.calibration!.roiY, [700, 900]);
+    expect(video.calibration!.roiX, [100, 1800]);
+    expect(video.calibration!.roiY, [700, 900]);
     expect(
-      nativeRequest!.videos.single!.calibration!.imagePointsNormalized,
+      video.calibration!.imagePointsNormalized,
       isFalse,
     );
+    expect(video.pit, isNull);
+    final pit = nativeRequest!.videos.last!.pit!;
+    expect((pit.imagePoints.single!.x, pit.imagePoints.single!.y), (0.2, 0.5));
+    expect((pit.worldPointsM.single!.x, pit.worldPointsM.single!.y), (9, 2.75));
+    expect(pit.boardOffsetM, 1.5);
+    expect(pit.takeoffLine!.map((end) => end!.x), [0.7, 0.72]);
+    expect(pit.takeoffLineSource, 'manual');
 
     final callbackData =
         RunnerAnalysisFlutterApi.pigeonChannelCodec.encodeMessage(<Object?>[

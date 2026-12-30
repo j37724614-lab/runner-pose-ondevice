@@ -13,6 +13,12 @@ public struct ConnectedComponents: Sendable {
     public var labels: [Int32]
     /// One per label, index = label.
     public var stats: [Stat]
+
+    /// The pixels of one component.
+    func mask(of label: Int) -> BinaryMask {
+        let label = Int32(label)
+        return BinaryMask(width: width, height: height, data: labels.map { $0 == label ? 1 : 0 })
+    }
 }
 
 extension ImageOps {

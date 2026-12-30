@@ -8,25 +8,24 @@
 
 LongJumpKit 只用 Foundation，不依賴 Core ML 或 AVFoundation，所以：
 
-- iPhone 整合預計接在 RunnerPoseKit 產生的骨架後面。
+- 手機引擎算完 2D 骨架和輪廓後呼叫它（`LandingPart`）。
 - 在 Linux 上，可用 Docker 裡的 Swift 編譯和測試。
 
-## 現況（2026-12-05）
+## 現況（2026-12-30）
+
+規則更新到 Server 2026-12 的版本，並接進手機引擎和 App：拍沙坑的手機自己算出距離和犯規，不必等 Server。
 
 | 項目 | 狀態 |
 |---|---|
-| 事件：片段修剪、騰空、落沙、踩板、離板 | 完成，33 案完全相同 |
-| 起跳板偵測、起跳線、踩板位置判定 | 完成，33 案完全相同 |
-| 起跳板被遮住時（只露出一小段）的判定 | 完成（session 9b749ffa） |
-| 沙坑單應性、距離、助跑、失敗試跳 | 完成，完全相同 |
-| 沙痕的搜尋邏輯（給定跑者輪廓） | 完成，5 個 session 完全相同 |
-| 回顧圖形的資料（`_overlay`） | 完成，完全相同 |
-| 整體分析 `LongJumpAnalysis.analyse` | 完成。33 案的整份結果都相同；唯一的差異是一條起跳線的繪圖座標差了 3e-12 px |
-| 手機上的分割模型（Core ML） | 完成（`RunnerSegmenter`，2026-12-30），見「手機算輪廓」一節；App 還沒實機測 |
-| 接進 RunnerAnalysisKit／App | 只用到事件偵測（見「成績先出來」）；規則仍由 Server 判定 |
-| 檢查圖（landing_check.jpg 等） | 不移植。改成播放時再畫（計畫階段 4） |
-
-2026-12-05 在 Linux Docker 重跑 Release 測試，53 項全數通過，含 33 案完整分析重播和 5 案沙痕搜尋。11 月移除 Server 已淘汰的 `slowestFootSpeed` 後，原 fixture 的舊欄位仍可讀取。
+| 事件、起跳板、起跳線（含人工確認的線、昏暗時校正顏色）、踩板位置 | 完成 |
+| 沙坑單應性、距離、助跑、失敗試跳、沙痕 | 完成 |
+| 整體分析 `LongJumpAnalysis.analyse` | 486 案和 Server 的整份結果相同（27 跳 GT、27 次存檔試跳和它們的變化） |
+| 手機的入口 `EarlyResult.measure`（= Server 的 `early_result.py`） | 351 案相同；另外 6 跳用 iPad 算出的骨架，也全部相同 |
+| 影片第一幀的顏色（`PixelImage` 的 `matrix:`、`FirstPicture`） | 54 段影片和 OpenCV 逐像素相同 |
+| 手機上的分割模型（Core ML） | 完成（`RunnerSegmenter`），見「手機算輪廓」一節 |
+| 接進 RunnerAnalysisKit／App | 完成，在 Linux 上測過；**還沒在 Mac 編譯，也沒在 iPad／iPhone 上跑過** |
+| 速度、步幅（要兩台手機的資料） | 還是 Server 算 |
+| 回顧影片、檢查圖 | 不移植，Server 畫 |
 
 ## 成績先出來（2026-12-28，2026-12-30 改成手機算輪廓）
 
@@ -35,7 +34,12 @@ LongJumpKit 只用 Foundation，不依賴 Core ML 或 AVFoundation，所以：
 
 - 要看哪些影格，由 `JumpEventDetection` 找到的落地決定：落地前 0.25 秒，到選手起身。
 - 影片開頭是原檔的位元組（`VideoExcerpt`），不重新壓縮。Server 放回原來的位置，解出來的第一幀和完整影片相同。
-- 這只決定看哪一段。犯規和距離用的是 Server 的規則；輪廓範圍不夠時 Server 不猜，等完整分析。
+- **手機先算、Server 再算一次**：輪廓一好，手機就用同樣的規則算距離和犯規，直接顯示，沒有網路也看得到。結果放在
+  `LandingPart.result` 一起送出，房間先看到手機算的；Server 用自己的規則重算後，如果犯規與否不同，或距離差 1 公分以上，
+  房主的畫面會標出來。
+- 手機要知道沙坑在哪裡：`AnalysisCamera.pit` 是使用者標的沙坑點、起跳線和起跳線到沙坑的距離。它不放在 `calibration`，
+  因為找跑者時不能把沙坑當成跑道。
+- 輪廓範圍不夠時，手機和 Server 都不猜，等完整分析。
 - 輪廓和 3D 同時算：輪廓用 Neural Engine，3D 用 CPU。輪廓算不出來時不送，分析照常做完。
 - 速度、步幅和角度也不等影片：助跑機的 `CameraPart` 另外帶影片開頭（`videoStart`，約 0.5 MB），Server 用它讀影片尺寸和
   影格時間。兩台的 `CameraPart` 和落地結果都到齊，Server 就先算全部數值；影片到了再做完整分析，畫回顧影片和檢查圖。
@@ -87,19 +91,21 @@ LongJumpKit 只用 Foundation，不依賴 Core ML 或 AVFoundation，所以：
 ```swift
 import LongJumpKit
 
-let result = LongJumpAnalysis.analyse(
-    keypointsJSON: keypointsData,      // RunnerPoseKit 輸出的 pose/keypoints_2d.json
-    cameraIndex: nil,                  // nil = 最後一台相機（拍沙坑的那台）
-    firstFrame: PixelImage(width: w, height: h, layout: .bgra, bytesPerRow: rowBytes, data: bytes),
-    pit: PitCalibration(imagePoints: anchors, worldPoints: metres),   // 沒有校正就傳 nil
-    sandMarks: segmenter               // RunnerMaskSource；還沒有分割模型就傳 nil
-)
-let publicDocument = LongJumpAnalysis.publicResult(result)   // = long_jump_result.json
-let text = JSONValue.object(publicDocument).serialized()
+let result = EarlyResult.measure(
+    poses: poses,                      // 每一幀的骨架，和模型偵測到的人框（沒偵測到就是 nil）
+    jointOrder: names,
+    fps: fps,                          // VideoFrameRate 量的，和 Server 的 CAP_PROP_FPS 相同
+    firstFrame: picture,               // FirstPicture.read(from: 影片)
+    pit: PitCalibration(imagePoints: anchors, worldPoints: metres, boardOffsetM: 2.0),
+    confirmedLine: line,               // 使用者確認的起跳線；沒有就傳 nil，規則自己找
+    outlines: outlines                 // RunnerMaskSource
+)                                      // nil：輪廓沒有涵蓋落地
 ```
 
-- 輸出的欄位、null 和數字型別都和伺服器的 `long_jump_result.json` 相同，前端可以直接讀。
-- `sandMarks` 傳 nil 時，結果會加上警告 `segmentation_unavailable`，成績改用腳跟落點。伺服器在分割模型不可用時也是這樣處理。
+- 輸出的欄位、null 和數字型別都和 Server 的 `long_jump_result.json` 相同，前端可以直接讀。
+- 人框要先整理成 Server 的樣子（取整數、補上沒偵測到的影格），距離才會相同；`EarlyResult` 會做。
+- 整份規則是 `LongJumpAnalysis.analyse`，輸入是 `keypoints_2d.json`；輪廓傳 nil 時，結果會加上警告
+  `segmentation_unavailable`，成績改用腳跟落點。
 
 ## 模組
 
@@ -108,12 +114,12 @@ let text = JSONValue.object(publicDocument).serialized()
 | `Model/` | PoseTrack、事件與起跳板等型別、門檻參數、有序 JSON | detection.py 的資料類別 |
 | `Numerics/` | numpy／scipy 的運算（含 numpy 的 pairwise 加總）、Python 與 numpy 兩種四捨五入 | — |
 | `Events/` | 片段修剪、騰空、落沙、踩板／離板、`detectJumpEvents` | detection.py |
-| `Image/` | BGR→HSV、形態學、連通區域、距離轉換、Huber 直線擬合，和 OpenCV 4.13 逐位元一致 | OpenCV |
+| `Image/` | 影片原始顏色→BGR、BGR→HSV、形態學、連通區域、距離轉換、Huber 直線擬合，和 OpenCV 4.13 逐位元一致 | OpenCV |
 | `Board/` | 起跳板偵測、起跳線、踩板位置、被遮住的起跳板 | detection.py、takeoff_board.py |
 | `Pit/` | 沙坑單應性（重現 `cv2.findHomography` 的 DLT 和 LM） | pit_homography.py |
 | `Distance/` | 距離、助跑、失敗試跳、起跳判定、輸出 | distance.py、approach.py、failed_attempt.py、takeoff_board.py、result_output.py |
-| `SandMark/` | 沙痕搜尋，以及 `RunnerMaskSource` 協定、ROI、跑者選擇 | sand_mark.py |
-| `Analysis/` | `LongJumpAnalysis.analyse` | analysis.py |
+| `SandMark/` | 沙痕搜尋，以及 `RunnerMaskSource` 協定 | temporal_contact.py、given_outlines.py |
+| `Analysis/` | `LongJumpAnalysis.analyse`、`EarlyResult.measure` | analysis.py、early_result.py |
 
 ## 怎麼驗證
 
@@ -122,7 +128,7 @@ let text = JSONValue.object(publicDocument).serialized()
 | 測試資料 | 怎麼產生 | 進 git 嗎 |
 |---|---|---|
 | `Tests/LongJumpKitTests/Fixtures/unit/` | `scripts/longjump/make_unit_fixtures.py`：numpy、scipy、OpenCV 在合成資料上的結果 | 是 |
-| `testdata/longjump/` | `scripts/longjump/dump_longjump_fixtures.py`：伺服器跑 27 跳 GT 加 6 個後端 session，逐函式記錄（約 0.6 GB） | 否 |
+| `testdata/longjump/` | `scripts/longjump/dump_longjump_fixtures.py`：伺服器跑 27 跳 GT 和 27 次存檔試跳，逐函式記錄；另外把每一跳改成鏡像、昏暗、手畫起跳線、骨架或輪廓有誤差等變化，只記結果（約 2 GB） | 否 |
 
 ```bash
 # Linux（Docker 的 Swift 5.10，不需要 Mac）
@@ -140,7 +146,7 @@ export LD_LIBRARY_PATH=$CONDA_PREFIX/lib:$TENSORRT_LIB_DIR
 
 - **單應性**：5～6 個點的校正，矩陣只能和 OpenCV 一致到相對 1e-9 左右，因為 LM 收斂到一個很平的谷底。換算到世界座標差不到 1e-7 m，四捨五入後的成績完全相同。
 - **數學函式庫**：直線擬合用到 `atan2`、`cos`、`sin`。iOS 的數學函式庫可能和 Linux glibc 差最後一位，要在 Mac 上跑一次測試確認。
-- **影片解碼**：手機用 AVFoundation 解碼的第一幀，顏色換算可能和伺服器的 FFmpeg 略有不同（BT.601／709），起跳板的 HSV 門檻邊緣可能有少數像素不同。這要用實機拍的影片比對，Linux 上驗證不了。
+- **影片解碼**：手機拿解碼器的原始顏色，自己照 OpenCV 的整數公式轉成 BGR（`VideoColors.swift`），54 段影片逐像素相同。系統內建的轉換最多差 24 階。iOS 的解碼器和 FFmpeg 對同一個檔案應該給出相同的原始顏色，還沒在實機上確認。
 - **錯誤訊息**：骨架檔讀不到時，警告寫成 `pose: <原因>`，不含檔案路徑。
 
 ## 沙痕：手機要用哪個分割模型（階段 3 量測）
@@ -165,9 +171,4 @@ export LD_LIBRARY_PATH=$CONDA_PREFIX/lib:$TENSORRT_LIB_DIR
 ## 下一步（Mac 上）
 
 1. 跑 `swift build` 和 `swift test`，確認 Xcode 的 Swift 編譯器和 iOS 的數學函式庫結果一致。
-2. 把 `LongJumpKit` 接進 RunnerAnalysisKit：
-   - 跳遠模式下，在骨架之後呼叫 `LongJumpAnalysis.analyse`；
-   - 結果寫成 `longjump/long_jump_result.json`；
-   - Flutter 外掛的 Podfile 要加上 `pod 'LongJumpKit', :path => ...`。
-3. 第一幀：用 AVAssetReader 讀第一幀（BGRA），再包成 `PixelImage`。
-4. 拿實機拍的跳遠影片，比較手機和伺服器的結果。可以用前端的 Compare 模式。
+2. 在 iPad 上用存檔的跳遠影片跑一次，比對手機和 Server 的距離、犯規，並量手機算規則要多久。

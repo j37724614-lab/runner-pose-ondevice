@@ -30,8 +30,36 @@ public enum BoardDetector {
     // MARK: detect_board
 
     /// detection.detect_board: the white blob whose ring is the most red runway (none when that
-    /// ratio < rule.minRingRed), and every blob of plausible area.
-    public static func detectBoard(_ image: PixelImage, rule: BoardRule = BoardRule()) -> BoardDetection {
+    /// ratio < rule.minRingRed), and every blob of plausible area.  With `confirmedLine`, the blob whose
+    /// pit-side edge is that line.
+    public static func detectBoard(
+        _ image: PixelImage, rule: BoardRule = BoardRule(), confirmedLine: TakeoffLine? = nil, pitSide: Side = .left
+    ) -> BoardDetection {
+        let (components, candidates) = boardCandidates(image, rule: rule)
+        for candidate in candidates {
+            if candidate.ringRed < rule.minRingRed { break }
+            guard let confirmedLine else {
+                return BoardDetection(mask: components.mask(of: candidate.label), candidates: candidates)
+            }
+            let tolerance = max(2.0, Double(image.width) * 0.003)
+            let (x, y) = (Double(candidate.bbox[0]), Double(candidate.bbox[1]))
+            let (width, height) = (Double(candidate.bbox[2]), Double(candidate.bbox[3]))
+            let ends = [confirmedLine.top, confirmedLine.bottom]
+            if abs(ends[0].y - y) > tolerance || abs(ends[1].y - (y + height - 1)) > tolerance { continue }
+            if ends.contains(where: { !(x - tolerance <= $0.x && $0.x <= x + width - 1 + tolerance) }) { continue }
+            let mask = components.mask(of: candidate.label)
+            let fitted = fitTakeoffLine(mask, pitSide: pitSide)
+            if ends.allSatisfy({ abs(fitted.x(atY: $0.y) - $0.x) <= tolerance }) {
+                return BoardDetection(mask: mask, candidates: candidates)
+            }
+        }
+        return BoardDetection(mask: nil, candidates: candidates)
+    }
+
+    /// The white blobs of plausible area, the one in the reddest surroundings first.
+    static func boardCandidates(
+        _ image: PixelImage, rule: BoardRule
+    ) -> (components: ConnectedComponents, candidates: [BoardCandidate]) {
         let red = redRunwayMask(image)
         let components = ImageOps.connectedComponentsWithStats(whiteMask(image))
         var candidates: [BoardCandidate] = []
@@ -48,17 +76,7 @@ public enum BoardDetector {
             if a.label != b.label { return a.label > b.label }
             return b.bbox.lexicographicallyPrecedes(a.bbox)
         }
-        guard let best = candidates.first, !(best.ringRed < rule.minRingRed) else {
-            return BoardDetection(mask: nil, candidates: candidates)
-        }
-        var mask = [UInt8](repeating: 0, count: components.labels.count)
-        let target = Int32(best.label)
-        components.labels.withUnsafeBufferPointer { l in
-            mask.withUnsafeMutableBufferPointer { m in
-                for i in 0..<l.count where l[i] == target { m[i] = 1 }
-            }
-        }
-        return BoardDetection(mask: BinaryMask(width: components.width, height: components.height, data: mask), candidates: candidates)
+        return (components, candidates)
     }
 
     /// detection._score_candidate: fraction of red-runway pixels in the ring around one blob.

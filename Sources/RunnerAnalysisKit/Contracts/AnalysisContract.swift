@@ -52,16 +52,64 @@ public struct AnalysisCamera: Codable, Sendable, Equatable {
     public var cameraIndex: Int
     public var video: AnalysisVideo
     public var calibration: AnalysisCalibration?
+    /// Of the long jump's pit camera, which has no `calibration`: the sand is not a lane to run in.
+    public var pit: AnalysisPit?
 
-    public init(cameraIndex: Int, video: AnalysisVideo, calibration: AnalysisCalibration? = nil) {
+    public init(
+        cameraIndex: Int,
+        video: AnalysisVideo,
+        calibration: AnalysisCalibration? = nil,
+        pit: AnalysisPit? = nil
+    ) {
         self.cameraIndex = cameraIndex
         self.video = video
         self.calibration = calibration
+        self.pit = pit
     }
 
     enum CodingKeys: String, CodingKey {
         case cameraIndex = "camera_index"
-        case video, calibration
+        case video, calibration, pit
+    }
+}
+
+/// The sand pit and the take-off line as the user marked them on the pit camera's picture.
+public struct AnalysisPit: Codable, Sendable, Equatable {
+    public struct TakeoffLine: Codable, Sendable, Equatable {
+        /// `candidate`: the board the App found; `manual`: drawn by hand.
+        public var source: String
+        /// Two points, as fractions of the picture's width and height.
+        public var points: [AnalysisPoint]
+
+        public init(source: String, points: [AnalysisPoint]) {
+            self.source = source
+            self.points = points
+        }
+    }
+
+    public var imagePoints: [AnalysisPoint]
+    public var worldPointsM: [AnalysisPoint]
+    /// From the take-off line to the sand; nil: the rules' default.
+    public var boardOffsetM: Double?
+    public var takeoffLine: TakeoffLine?
+
+    public init(
+        imagePoints: [AnalysisPoint],
+        worldPointsM: [AnalysisPoint],
+        boardOffsetM: Double? = nil,
+        takeoffLine: TakeoffLine? = nil
+    ) {
+        self.imagePoints = imagePoints
+        self.worldPointsM = worldPointsM
+        self.boardOffsetM = boardOffsetM
+        self.takeoffLine = takeoffLine
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case imagePoints = "image_points"
+        case worldPointsM = "world_points_m"
+        case boardOffsetM = "board_offset_m"
+        case takeoffLine = "takeoff_line"
     }
 }
 

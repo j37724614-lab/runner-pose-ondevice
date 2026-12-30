@@ -1,112 +1,126 @@
 import Foundation
 
 extension BoardDetector {
+    /// detection._PlantedFoot: one foot's last support before the flight and how near the board it stood.
+    private struct PlantedFoot {
+        var side: Side
+        var contact: Int
+        var toeOff: Int
+        var touchesBoard: Bool
+        var boardDistance: Double
+
+        /// Python tuple comparison of (touches_board, -board_distance, toe_off, side, contact): the more
+        /// plausible take-off foot is larger.
+        func isMorePlausible(than other: PlantedFoot) -> Bool {
+            if touchesBoard != other.touchesBoard { return touchesBoard }
+            if boardDistance != other.boardDistance { return boardDistance < other.boardDistance }
+            if toeOff != other.toeOff { return toeOff > other.toeOff }
+            if side != other.side { return side.rawValue > other.side.rawValue }
+            return contact > other.contact
+        }
+    }
+
     /// detection.find_board_contact_with_board: classify the toe-centre TD/TO interval against the
-    /// board.  Toe-centre speed owns timing; board proximity selects the support side and
-    /// BEFORE_BOARD / ON_BOARD / OVER_LINE.
+    /// board, or against the line alone without a mask.  Toe-centre speed owns timing; board proximity
+    /// selects the support side and the position.
     public static func findBoardContactWithBoard(
         track: PoseTrack,
         flightStart: Int,
-        boardMask: BinaryMask,
+        boardMask: BinaryMask?,
         takeoffLine: TakeoffLine? = nil,
         pitSide: Side = .left,
         rule: BoardContactRule = BoardContactRule()
     ) -> BoardContactAssessment {
-        // distance transform of the inverted board mask
-        var inverted = boardMask
-        for i in 0..<inverted.data.count { inverted.data[i] = inverted.data[i] != 0 ? 0 : 1 }
-        let distance = ImageOps.distanceTransformL2x5(inverted)
-        let heights = track.boxHeights
-        let frameCount = track.count
-
-        func distanceAt(_ p: SIMD2<Double>) -> Float? {
-            guard p.x.isFinite, p.y.isFinite else { return nil }
-            let column = min(max(PyRound.toInt(p.x), 0), distance.width - 1)
-            let row = min(max(PyRound.toInt(p.y), 0), distance.height - 1)
-            return distance[column, row]
-        }
-
-        // (touches_board, -minimum_board_distance, toe_off, side, contact): Python tuple max
-        var best: (touches: Bool, negDistance: Double, toeOff: Int, side: Side, contact: Int)?
-        for side in [Side.left, Side.right] {
-            let speed = track.toeCenterSpeed2DPerS(side, smoothing: rule.speedSmoothing)
-            let tdSelection = JumpEventDetection.selectBoardContactFromSpeed(speed, flightStart: flightStart, rule: rule)
-            let toRun = JumpEventDetection.supportRunFromSpeed(speed, flightStart: flightStart, threshold: rule.toeOffMaxStillSpeedPerS, rule: rule)
-            guard let contact = tdSelection.index, let toeOff = toRun?.1 else { continue }
-            let joints = ["heel", "big_toe", "small_toe"].map { track.jointXY("\(side.rawValue)_\($0)") }
-            var near = [Bool](repeating: false, count: frameCount)
-            for index in 0..<frameCount {
-                var minimum: Float?
-                for joint in joints {
-                    if let d = distanceAt(joint[index]) { minimum = minimum.map { Swift.min($0, d) } ?? d }
-                }
-                if let minimum { near[index] = Double(minimum) <= rule.boardDistanceRatio * heights[index] }
+        let none = BoardContactAssessment(footSide: nil, boardContactIndex: nil, toeOffIndex: nil)
+        guard let distance = distanceToBoard(boardMask, takeoffLine) else { return none }
+        var chosen: PlantedFoot?
+        for side in Side.allCases {
+            guard let foot = plantedFoot(track, side, flightStart: flightStart, distance: distance, rule: rule) else {
+                continue
             }
-            var boardDistances: [Double] = []
-            if contact <= toeOff {
-                for stance in contact...toeOff {
-                    for joint in joints {
-                        if let d = distanceAt(joint[stance]) { boardDistances.append(Double(d)) }
-                    }
-                }
-            }
-            let minimumBoardDistance = boardDistances.isEmpty ? Double.infinity : boardDistances.min()!
-            let touches = contact <= toeOff && near[contact...toeOff].contains(true)
-            let candidate = (touches: touches, negDistance: -minimumBoardDistance, toeOff: toeOff, side: side, contact: contact)
-            if best == nil || tupleGreater(candidate, best!) { best = candidate }
+            if chosen == nil || foot.isMorePlausible(than: chosen!) { chosen = foot }
         }
-        guard let chosen = best else { return BoardContactAssessment(footSide: nil, boardContactIndex: nil, toeOffIndex: nil) }
-        let minimumBoardDistance = -chosen.negDistance
-        let side = chosen.side, contact = chosen.contact, toeOff = chosen.toeOff
-        guard let line = takeoffLine else {
-            return BoardContactAssessment(
-                footSide: side, boardContactIndex: contact, toeOffIndex: toeOff,
-                takeoffPosition: chosen.touches ? .onBoard : .beforeBoard,
-                minBoardDistancePx: minimumBoardDistance
-            )
-        }
-        let toes = ["big_toe", "small_toe"].map { track.jointXY("\(side.rawValue)_\($0)") }
-        var minClearance = Double.nan
-        var clearanceIndex = 0
-        var first = true
-        if contact <= toeOff {
-            for index in contact...toeOff {
-                for toe in toes {
-                    let p = toe[index]
-                    let lineX = line.x(atY: p.y)
-                    let clearance = pitSide == .left ? p.x - lineX : lineX - p.x
-                    // Python min() over (clearance, index) tuples
-                    if first || tupleLess(clearance, index, minClearance, clearanceIndex) {
-                        minClearance = clearance
-                        clearanceIndex = index
-                        first = false
-                    }
-                }
-            }
-        }
-        let position: TakeoffPosition = minClearance < 0 ? .overLine : (chosen.touches ? .onBoard : .beforeBoard)
-        return BoardContactAssessment(
-            footSide: side, boardContactIndex: contact, toeOffIndex: toeOff,
-            minToeClearancePx: minClearance, clearanceFrameIndex: clearanceIndex,
-            toeOverLine: minClearance < 0, takeoffPosition: position, minBoardDistancePx: minimumBoardDistance
+        guard let foot = chosen else { return none }
+        var assessment = BoardContactAssessment(
+            footSide: foot.side, boardContactIndex: foot.contact, toeOffIndex: foot.toeOff,
+            minBoardDistancePx: foot.boardDistance
         )
+        let position: TakeoffPosition = foot.touchesBoard ? .onBoard : .beforeBoard
+        guard let takeoffLine else {
+            assessment.takeoffPosition = position
+            return assessment
+        }
+        guard let nearest = toeClearance(track, foot, takeoffLine, pitSide) else { return assessment }
+        assessment.minToeClearancePx = nearest.clearance
+        assessment.clearanceFrameIndex = nearest.index
+        assessment.toeOverLine = nearest.clearance < 0
+        assessment.takeoffPosition =
+            nearest.clearance < 0 ? .overLine : (boardMask == nil ? .beforeLine : position)
+        return assessment
     }
 
-    /// Python `(a0, a1) < (b0, b1)` for (float, int) tuples (NaN never compares less).
-    private static func tupleLess(_ a0: Double, _ a1: Int, _ b0: Double, _ b1: Int) -> Bool {
-        if a0 != b0 { return a0 < b0 }
-        return a1 < b1
+    /// detection._distance_to_board: image distance (px) of a point to the board, or to the take-off line
+    /// without a board; nil with neither.
+    private static func distanceToBoard(
+        _ mask: BinaryMask?, _ line: TakeoffLine?
+    ) -> ((SIMD2<Double>) -> Double)? {
+        if let mask {
+            var outside = mask
+            for i in outside.data.indices { outside.data[i] = outside.data[i] != 0 ? 0 : 1 }
+            let distance = ImageOps.distanceTransformL2x5(outside)
+            return { p in
+                let column = min(max(PyRound.toInt(p.x), 0), distance.width - 1)
+                let row = min(max(PyRound.toInt(p.y), 0), distance.height - 1)
+                return Double(distance[column, row])
+            }
+        }
+        guard let line else { return nil }
+        let edge = line.bottom - line.top
+        return { p in
+            let delta = p - line.top
+            let along = (delta.x * edge.x + delta.y * edge.y) / (edge.x * edge.x + edge.y * edge.y)
+            let away = delta - min(max(along, 0), 1) * edge
+            return (away.x * away.x + away.y * away.y).squareRoot()
+        }
     }
 
-    /// Python tuple comparison `a > b` for (bool, float, int, str, int).
-    private static func tupleGreater(
-        _ a: (touches: Bool, negDistance: Double, toeOff: Int, side: Side, contact: Int),
-        _ b: (touches: Bool, negDistance: Double, toeOff: Int, side: Side, contact: Int)
-    ) -> Bool {
-        if a.touches != b.touches { return a.touches && !b.touches }
-        if a.negDistance != b.negDistance { return a.negDistance > b.negDistance }
-        if a.toeOff != b.toeOff { return a.toeOff > b.toeOff }
-        if a.side != b.side { return a.side.rawValue > b.side.rawValue }
-        return a.contact > b.contact
+    /// detection._stance_points: a foot's visible joints, frame by frame, `toeOff` included.
+    private static func stancePoints(
+        _ track: PoseTrack, _ side: Side, _ contact: Int, _ toeOff: Int, _ joints: [String]
+    ) -> [(index: Int, point: SIMD2<Double>)] {
+        guard contact <= toeOff else { return [] }
+        return (contact...toeOff).flatMap { index in
+            joints.map { (index, DistanceMeasurement.jointPoint(track, "\(side.rawValue)_\($0)", index)) }
+        }.filter { $0.1.x.isFinite && $0.1.y.isFinite }
+    }
+
+    /// detection._planted_foot.
+    private static func plantedFoot(
+        _ track: PoseTrack, _ side: Side, flightStart: Int, distance: (SIMD2<Double>) -> Double,
+        rule: BoardContactRule
+    ) -> PlantedFoot? {
+        let speed = track.toeCenterSpeed2DPerS(side, smoothing: rule.speedSmoothing)
+        guard let contact = JumpEventDetection.selectBoardContactFromSpeed(speed, flightStart: flightStart, rule: rule).index,
+              let toeOff = JumpEventDetection.supportRunFromSpeed(
+                  speed, flightStart: flightStart, threshold: rule.toeOffMaxStillSpeedPerS, rule: rule)?.end
+        else { return nil }
+        let heights = track.boxHeights
+        var foot = PlantedFoot(side: side, contact: contact, toeOff: toeOff, touchesBoard: false, boardDistance: .infinity)
+        for (index, point) in stancePoints(track, side, contact, toeOff, ["heel", "big_toe", "small_toe"]) {
+            let away = distance(point)
+            foot.boardDistance = min(foot.boardDistance, away)
+            if away <= rule.boardDistanceRatio * heights[index] { foot.touchesBoard = true }
+        }
+        return foot
+    }
+
+    /// detection._toe_clearance: the smallest px from a toe to the line and its track index (the earliest
+    /// of equally near ones); negative is over the line.
+    private static func toeClearance(
+        _ track: PoseTrack, _ foot: PlantedFoot, _ line: TakeoffLine, _ pitSide: Side
+    ) -> (clearance: Double, index: Int)? {
+        stancePoints(track, foot.side, foot.contact, foot.toeOff, ["big_toe", "small_toe"])
+            .map { index, p in (pitSide == .left ? p.x - line.x(atY: p.y) : line.x(atY: p.y) - p.x, index) }
+            .min { $0 < $1 }
     }
 }

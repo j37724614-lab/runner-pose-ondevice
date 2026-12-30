@@ -69,16 +69,50 @@ public struct PoseTrack: Sendable, Equatable {
         let right = jointXY("right_hip")
         let hipX = zip(left, right).map { ($0.x + $1.x) / 2 }
         let velocity = NP.gradient(hipX)
-        return NP.nanMedian(velocity) > 0 ? velocity : velocity.map { -$0 }
+        return pitSide() == .right ? velocity : velocity.map { -$0 }
     }
 
-    /// Big/small-toe centre of one foot per frame, NaN filled.
-    public func toeCenters(_ side: Side) -> [SIMD2<Double>] {
+    /// Big/small-toe centre of one foot per frame, NaN filled, with one-frame glitches repaired
+    /// (toe_center_points without its mask).
+    public func toeCenters(_ side: Side) -> [SIMD2<Double>] { repairedToeCenters(side).points }
+
+    /// detection.PoseTrack.toe_center_points: the toe centres and which frames were repaired.
+    func repairedToeCenters(_ side: Side) -> (points: [SIMD2<Double>], repaired: [Bool]) {
         let a = jointXY("\(side.rawValue)_\(Self.footJointsForSpeed[0])")
         let b = jointXY("\(side.rawValue)_\(Self.footJointsForSpeed[1])")
         let xs = NP.fillNaN(zip(a, b).map { ($0.x + $1.x) / 2 })
         let ys = NP.fillNaN(zip(a, b).map { ($0.y + $1.y) / 2 })
-        return zip(xs, ys).map { SIMD2($0, $1) }
+        return Self.repairSingleFrameSpikes(zip(xs, ys).map { SIMD2($0, $1) }, heights: boxHeights)
+    }
+
+    /// One-frame keypoint glitch: farther than this x bbox height from its neighbours' midpoint ...
+    static let spikeJumpHeights = 0.10
+    /// ... while the two neighbours agree within this x bbox height (the point is still or slow).
+    static let spikeNeighbourHeights = 0.05
+
+    /// detection.repair_single_frame_spikes: a still or slow point that jumps away for one frame is
+    /// put back between its neighbours.  A swinging foot moves far between frames, so its neighbours
+    /// never agree and it is left alone.
+    static func repairSingleFrameSpikes(
+        _ original: [SIMD2<Double>], heights: [Double]
+    ) -> (points: [SIMD2<Double>], repaired: [Bool]) {
+        var points = original
+        var repaired = [Bool](repeating: false, count: original.count)
+        for index in original.indices.dropFirst().dropLast() {
+            let (before, current, after) = (original[index - 1], original[index], original[index + 1])
+            let height = heights[index]
+            guard [before.x, before.y, current.x, current.y, after.x, after.y, height].allSatisfy(\.isFinite) else {
+                continue
+            }
+            let midpoint = (before + after) / 2
+            func length(_ v: SIMD2<Double>) -> Double { (v.x * v.x + v.y * v.y).squareRoot() }
+            if length(current - midpoint) > spikeJumpHeights * height,
+               length(after - before) < spikeNeighbourHeights * height {
+                points[index] = midpoint
+                repaired[index] = true
+            }
+        }
+        return (points, repaired)
     }
 
     /// 2D speed of the big/small-toe centre of one foot, in bbox heights per second, median

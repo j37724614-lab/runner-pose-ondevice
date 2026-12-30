@@ -35,11 +35,10 @@ public enum FailedAttempt {
 
         let beforeLine: (SIMD2<Double>) -> Double
         if let homography {
-            let nearEnd = PitHomography.nearEndFromDirection(homography, runSide: runSide)
-            let outward = nearEnd >= (homography.xRange.0 + homography.xRange.1) / 2 ? 1.0 : -1.0
-            let lineX = nearEnd + outward * boardOffsetM
+            let axis = homography.runAxis(toward: runSide)
+            let lineX = axis.beforePit(boardOffsetM)
             // metres still before the line (negative = past it)
-            beforeLine = { (homography.toWorld($0).x - lineX) * outward }
+            beforeLine = { (homography.toWorld($0).x - lineX) * -axis.sign }
             failure["takeoff_line_source"] = .string("pit_calibration")
             failure["_line_world_x"] = .double(lineX)
         } else if let takeoffLine {

@@ -9,8 +9,6 @@ public enum DistanceMeasurement {
     public static let toeCheckBeforeM = 0.40
     /// ... or this far behind it, for the calibration self-check.
     public static let toeCheckBehindM = 0.80
-    /// A sand mark further behind the heels than this is a segmentation error.
-    public static let maxMarkBehindHeelM = 1.5
 
     public enum FootKind {
         case toe
@@ -26,6 +24,8 @@ public enum DistanceMeasurement {
         var source: String
         var frame: Int
         var bodyPart: String?
+        /// "heel_fallback" when the outlines showed no contact.
+        var evidence: String?
     }
 
     /// One joint's image point at a track index (NaN when the track lacks the joint).
@@ -98,35 +98,12 @@ public enum DistanceMeasurement {
         return Landing(world: best.world, px: best.point, name: best.name, score: best.score, source: "heel", frame: frame, bodyPart: "foot")
     }
 
-    /// distance._signed_into_pit: (signed distance into the pit along the run, run sign).
-    static func signedIntoPit(_ landingWorld: SIMD2<Double>, nearEnd: Double, _ homography: PitHomography) -> (Double, Double) {
-        let farEnd = nearEnd == homography.xRange.0 ? homography.xRange.1 : homography.xRange.0
-        let direction = farEnd > nearEnd ? 1.0 : -1.0
-        return ((landingWorld.x - nearEnd) * direction, direction)
-    }
-
-    /// distance._prefer_sand_mark.
-    static func preferSandMark(
-        landing: Landing, signedIntoPit: Double, sandMark: SandMark, _ homography: PitHomography,
-        nearEnd: Double, direction: Double, warnings: inout [String]
-    ) -> (landing: Landing, signedIntoPit: Double, markIntoPit: Double) {
-        let markPx = SIMD2(Double(sandMark.imagePx.x), Double(sandMark.imagePx.y))
-        let markWorld = homography.toWorld(markPx)
-        let markIntoPit = (markWorld.x - nearEnd) * direction
-        var landing = landing
-        var signed = signedIntoPit
-        if markIntoPit < signed {
-            if signed - markIntoPit <= maxMarkBehindHeelM {
-                let joint = sandMark.joint.flatMap { $0.isEmpty ? nil : $0 } ?? "silhouette"
-                landing = Landing(
-                    world: markWorld, px: markPx, name: joint, score: 1.0, source: "segmentation",
-                    frame: sandMark.frame, bodyPart: sandMark.bodyPart)
-                signed = markIntoPit
-            } else {
-                warnings.append("sand_mark_far_behind_heel")
-            }
-        }
-        return (landing, signed, markIntoPit)
+    /// distance._measured_sand_landing.
+    static func measuredSandLanding(_ mark: SandMark, _ homography: PitHomography) -> Landing {
+        let pixels = SIMD2(Double(mark.imagePx.x), Double(mark.imagePx.y))
+        return Landing(
+            world: homography.toWorld(pixels), px: pixels, name: mark.joint ?? "silhouette", score: 1.0,
+            source: "segmentation", frame: mark.frame, bodyPart: mark.bodyPart)
     }
 
     /// distance._landing_warnings.
@@ -171,21 +148,23 @@ public enum DistanceMeasurement {
         _ homography: PitHomography
     ) -> JSONValue {
         let offset = homography.calibration.boardOffsetM
+        var point: JSONObject = [
+            "joint": .string(landing.name),
+            "score": round3(landing.score),
+            "source": .string(landing.source),
+            "body_part": JSONValue(landing.bodyPart),
+            "frame": .int(landing.frame),
+            "image_px": .array([round1(landing.px.x), round1(landing.px.y)]),
+            "world_m": .array([round3(landing.world.x), round3(landing.world.y)]),
+        ]
+        if let evidence = landing.evidence { point["contact_evidence"] = .string(evidence) }
         return .object([
             "official_m": round3(intoPit + offset),
             "actual_m": JSONValue(actual),
             "takeoff_toe_to_pit_edge_m": toeToPitEdge.map(round3) ?? .null,
             "landing_into_pit_m": round3(intoPit),
             "board_offset_m": .double(offset),
-            "landing_point": .object([
-                "joint": .string(landing.name),
-                "score": round3(landing.score),
-                "source": .string(landing.source),
-                "body_part": JSONValue(landing.bodyPart),
-                "frame": .int(landing.frame),
-                "image_px": .array([round1(landing.px.x), round1(landing.px.y)]),
-                "world_m": .array([round3(landing.world.x), round3(landing.world.y)]),
-            ]),
+            "landing_point": .object(point),
             "sand_mark_into_pit_m": markIntoPit.map(round3) ?? .null,
             "takeoff_toe": takeoffWorld.map { world in
                 JSONValue.object([
@@ -198,53 +177,51 @@ public enum DistanceMeasurement {
         ])
     }
 
-    /// distance.measure_distance: (distance record or nil, warnings).
+    /// distance.measure_distance: (distance record or nil, warnings), to the sand mark, or to the heel
+    /// nearer the board when there is none.  `searchedForMark`: the video was looked through for one.
     public static func measureDistance(
-        track: PoseTrack, events: JumpEvents, homography: PitHomography, sandMark: SandMark? = nil
+        track: PoseTrack, events: JumpEvents, homography: PitHomography, sandMark: SandMark? = nil,
+        runSide: Side, searchedForMark: Bool = false
     ) -> (distance: JSONValue?, warnings: [String]) {
+        let axis = homography.runAxis(toward: runSide)
         var warnings: [String] = []
         let byFrame = track.indexByFrame()
-        let toeIndex = events.toeOff.flatMap { byFrame[$0] }
         guard let sandLanding = events.sandLanding, let landIndex = byFrame[sandLanding] else {
             return (nil, ["no_sand_landing"])
         }
 
         var takeoffWorld: SIMD2<Double>?
         var takeoffName: String?
-        if let toeIndex {
+        if let toeIndex = events.toeOff.flatMap({ byFrame[$0] }) {
             (takeoffWorld, takeoffName) = takeoffToeWorld(track, events, toeIndex: toeIndex, homography)
         }
-        var nearEnd: Double?
-        if let takeoffWorld {
-            let (low, high) = homography.xRange
-            nearEnd = Swift.abs(high - takeoffWorld.x) < Swift.abs(low - takeoffWorld.x) ? high : low
-        } else {
+        if takeoffWorld == nil {
             takeoffName = nil
             warnings.append("no_takeoff_toe")
         }
 
-        let heels = landingHeels(track, landIndex: landIndex, homography)
-        if heels.isEmpty { return (nil, warnings + ["no_landing_heel"]) }
-        let near = nearEnd ?? PitHomography.nearEndFromDirection(homography, runSide: track.pitSide())
-        var landing = nearestHeel(heels, nearEnd: near, frame: sandLanding)
-        var (signed, direction) = signedIntoPit(landing.world, nearEnd: near, homography)
-        var markIntoPit: Double?
+        var landing: Landing
         if let sandMark {
-            let preferred = preferSandMark(
-                landing: landing, signedIntoPit: signed, sandMark: sandMark, homography,
-                nearEnd: near, direction: direction, warnings: &warnings)
-            landing = preferred.landing
-            signed = preferred.signedIntoPit
-            markIntoPit = preferred.markIntoPit
+            landing = measuredSandLanding(sandMark, homography)
+        } else {
+            let heels = landingHeels(track, landIndex: landIndex, homography)
+            if heels.isEmpty { return (nil, warnings + ["no_landing_heel"]) }
+            landing = nearestHeel(heels, nearEnd: axis.nearEndX, frame: sandLanding)
+            if searchedForMark {
+                landing.evidence = "heel_fallback"
+                warnings.append("sand_trace_unconfirmed")
+            }
         }
+        // signed along the run: a heel that maps before the pit edge (calibration error) is not a distance
+        let signed = axis.intoPit(landing.world.x)
         landingWarnings(signedIntoPit: signed, landingWorld: landing.world, homography, warnings: &warnings)
         let (actual, toeToPitEdge) = actualDistance(
-            takeoffWorld: takeoffWorld, landingWorld: landing.world, nearEnd: near, homography, warnings: &warnings)
+            takeoffWorld: takeoffWorld, landingWorld: landing.world, nearEnd: axis.nearEndX, homography,
+            warnings: &warnings)
         let record = distanceRecord(
-            landing: landing, intoPit: Swift.max(0.0, signed), markIntoPit: markIntoPit,
+            landing: landing, intoPit: Swift.max(0.0, signed), markIntoPit: sandMark == nil ? nil : signed,
             takeoffWorld: takeoffWorld, takeoffName: takeoffName, toeToPitEdge: toeToPitEdge,
-            actual: actual, nearEnd: near, homography)
-        _ = direction
+            actual: actual, nearEnd: axis.nearEndX, homography)
         return (record, warnings)
     }
 }

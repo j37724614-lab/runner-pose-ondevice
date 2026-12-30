@@ -5,7 +5,7 @@ import RunnerPoseKit
 /// What the phone at the pit sends of a long jump before anything else: its 2D poses, the runner's
 /// outlines around the landing and the video's first frame. Server measures the jump from these alone,
 /// without a model of its own, while the 3D, the other camera and the videos are still on their way.
-/// Server's rules decide; this only picks the frames they will want to see.
+/// The phone measures it too, by the same rules (LongJumpKit), and shows that without waiting for Server.
 struct LandingPart: Codable, Sendable {
     /// Raise it when a reader of the old format would misread the new one.
     static let currentFormat = 2
@@ -16,13 +16,46 @@ struct LandingPart: Codable, Sendable {
     var outlines: RunnerOutlines
     /// For the take-off board, which is found in the first frame.
     var video: VideoExcerpt
+    /// What this phone measured, like Server's long_jump_result.json; nil without a marked pit, or when the
+    /// outlines do not reach as far as the rules look.
+    var result: JSONValue?
 
     /// nil when no landing is seen, or the video's file cannot be taken apart.
-    init?(poses: [Pose2DFrame], video url: URL, outliner: any RunnerOutlining) async throws {
+    init?(
+        poses: [Pose2DFrame],
+        camera: AnalysisCamera,
+        outliner: any RunnerOutlining,
+        firstPicture: @Sendable (URL) async throws -> PixelImage = FirstPicture.read
+    ) async throws {
+        let url = try RunnerPose2DAdapter.videoURL(from: camera.video.uri)
         guard let landing = Self.landing(in: poses), let video = try VideoExcerpt(startOf: url) else { return nil }
         frames = poses
         outlines = try await outliner.outlines(in: url, looks: Self.looks(at: landing, in: poses))
         self.video = video
+        // Server measures it anyway: a picture that cannot be read here must not keep the landing from it.
+        if let pit = camera.pit, let picture = try? await firstPicture(url) {
+            result = Self.measure(poses, fps: camera.video.fps, pit: pit, outlines: outlines, firstPicture: picture)
+        }
+    }
+
+    private static func measure(
+        _ poses: [Pose2DFrame],
+        fps: Double,
+        pit: AnalysisPit,
+        outlines: RunnerOutlines,
+        firstPicture: PixelImage
+    ) -> JSONValue? {
+        EarlyResult.measure(
+            poses: poses.map(GivenPose.init),
+            jointOrder: AnalysisCoordinateSystem.wholeBody23JointOrder,
+            fps: fps,
+            firstFrame: firstPicture,
+            pit: PitCalibration(pit),
+            confirmedLine: pit.takeoffLine.map {
+                ConfirmedTakeoffLine(source: $0.source, points: $0.points.map { SIMD2($0.x, $0.y) })
+            },
+            outlines: OutlinesByFrame(outlines)
+        ).map(JSONValue.object)
     }
 
     /// `<directory>/<request ID>-landing.json`, replacing an earlier try's.
@@ -33,9 +66,9 @@ struct LandingPart: Codable, Sendable {
         return url
     }
 
-    /// From a quarter of a second before the landing until the athlete gets up. Server compares the sand
-    /// with how it was in the last 0.18 s before the landing. Its rules are newer than LongJumpKit's, but
-    /// saw the landing in the same frame in all of 22 stored jumps (2026-12-30).
+    /// From a quarter of a second before the landing until the athlete gets up. The rules compare the sand
+    /// with how it was in the last 0.18 s before the landing. They look at the poses with whole-pixel boxes
+    /// (``EarlyResult``) and so may see the landing some frames from here, which the margins allow for.
     static func landing(in poses: [Pose2DFrame]) -> ClosedRange<Int>? {
         guard let track = PoseTrack(poses) else { return nil }
         let attempt = track.until(JumpEventDetection.findTrimEnd(track).endIndex)
@@ -68,6 +101,43 @@ struct LandingPart: Codable, Sendable {
     }
 
     private static let minimumFrames = 10
+}
+
+/// The outlines as the rules ask for them: by frame.
+private struct OutlinesByFrame: RunnerMaskSource {
+    private let frames: [Int: RunnerOutlines.Frame]
+
+    init(_ outlines: RunnerOutlines) {
+        frames = Dictionary(outlines.frames.map { ($0.frame, $0) }, uniquingKeysWith: { _, last in last })
+    }
+
+    func covers(_ wanted: ClosedRange<Int>) -> Bool { wanted.allSatisfy { frames[$0] != nil } }
+
+    func runnerMask(frame: Int) -> RunnerMask? {
+        frames[frame].flatMap { seen in seen.runs.flatMap { RunnerMask(roi: seen.roi, runs: $0) } }
+    }
+}
+
+private extension GivenPose {
+    init(_ pose: Pose2DFrame) {
+        self.init(
+            frame: pose.sourceFrame,
+            box: pose.bboxExtrapolated ? nil : pose.bbox.map { SIMD4($0.x1, $0.y1, $0.x2, $0.y2) },
+            joints: pose.joints.map { SIMD2($0.x, $0.y) },
+            scores: pose.joints.map(\.score),
+            valid: pose.valid
+        )
+    }
+}
+
+private extension PitCalibration {
+    init(_ pit: AnalysisPit) {
+        self.init(
+            imagePoints: pit.imagePoints.map { SIMD2($0.x, $0.y) },
+            worldPoints: pit.worldPointsM.map { SIMD2($0.x, $0.y) },
+            boardOffsetM: pit.boardOffsetM ?? Self.defaultBoardOffsetM
+        )
+    }
 }
 
 extension PoseTrack {
