@@ -1,8 +1,8 @@
 import Foundation
 
-/// Some frames of an MP4 or MOV file, as the file's own bytes: written back to their places in a file
-/// of the same size, a decoder reads the same pixels, frame numbers and orientation as from the whole
-/// video. Nothing is encoded again: even a good JPEG of the landing moved the sand mark by up to 10 cm.
+/// The first frame of an MP4 or MOV file and the file's index, as its own bytes: written back to their
+/// places in a file of the same size, a decoder reads the same first picture, size and frame times as
+/// from the whole video.
 struct VideoExcerpt: Codable, Sendable, Equatable {
     struct Piece: Codable, Sendable, Equatable {
         var offset: Int
@@ -14,25 +14,16 @@ struct VideoExcerpt: Codable, Sendable, Equatable {
 
     /// A decoder gives a frame only once it has read some of the next ones.
     static let framesReadAhead = 16
-    /// OpenCV looks for the key frame this many frames before the one it is asked for.
-    static let framesReadBefore = 16
 
-    /// The first frame and `frames`, counted in the order they are shown; nil when the file is not
-    /// laid out as cameras write it (one `moov`, its video samples in `mdat`).
-    init?(of url: URL, frames: ClosedRange<Int>) throws {
+    /// nil when the file is not laid out as cameras write it (one `moov`, its video samples in `mdat`).
+    init?(startOf url: URL) throws {
         let file = try Data(contentsOf: url, options: .mappedIfSafe)
         guard let boxes = MP4Box.children(of: file, in: 0..<file.count),
               let samples = MP4Samples(file: file, boxes: boxes)
         else { return nil }
-        let wanted = [
-            samples.indices(showing: 0...Self.framesReadAhead),
-            samples.indices(
-                showing: max(0, frames.lowerBound - Self.framesReadBefore)...(frames.upperBound + Self.framesReadAhead)
-            ),
-        ]
         // everything but the samples: the index of the file, and the header of the box they are in
         var ranges = boxes.map { $0.type == "mdat" ? $0.range.lowerBound..<$0.content.lowerBound : $0.range }
-        ranges += wanted.flatMap { $0.map { samples.ranges[$0] } }
+        ranges += samples.toShow(framesUpTo: Self.framesReadAhead)
         guard ranges.allSatisfy({ $0.lowerBound >= 0 && $0.upperBound <= file.count }) else { return nil }
         fileSize = file.count
         pieces = Self.joined(ranges).map { Piece(offset: $0.lowerBound, data: Data(file[$0])) }
@@ -94,8 +85,7 @@ private struct MP4Box {
 
 /// Where every frame of the video track is in the file, in the order they are stored.
 private struct MP4Samples {
-    var ranges: [Range<Int>] = []
-    private var isKeyFrame: [Bool]
+    private var ranges: [Range<Int>] = []
     /// The stored indices in the order the frames are shown.
     private var shown: [Int]
 
@@ -129,10 +119,6 @@ private struct MP4Samples {
         }
         guard ranges.count == sizes.count else { return nil }
 
-        // without a table every frame is a key frame
-        let keyFrames = Self.table("stss", columns: 1, in: index, file).map { Set($0.map { $0[0] - 1 }) }
-        isKeyFrame = sizes.indices.map { keyFrames?.contains($0) ?? true }
-
         var time = 0
         let decodeTimes = durations.flatMap { run in
             (0..<run[0]).map { _ in defer { time += run[1] }; return time }
@@ -148,11 +134,9 @@ private struct MP4Samples {
         }
     }
 
-    /// The stored frames a decoder reads to show `frames`: from the key frame before them.
-    func indices(showing frames: ClosedRange<Int>) -> ClosedRange<Int> {
-        let stored = shown[min(frames.lowerBound, shown.count - 1)...min(frames.upperBound, shown.count - 1)]
-        let first = stored.min()!
-        return (isKeyFrame[...first].lastIndex(of: true) ?? 0)...stored.max()!
+    /// What a decoder reads of the file to show its first frame up to number `last`.
+    func toShow(framesUpTo last: Int) -> ArraySlice<Range<Int>> {
+        ranges[...shown.prefix(last + 1).max()!]
     }
 
     private static func sizes(_ index: MP4Box, _ file: Data) -> [Int]? {

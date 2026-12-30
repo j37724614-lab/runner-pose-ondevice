@@ -116,16 +116,46 @@ enum VideoFrameReader {
             $0.startFrame..<max($0.startFrame, min($0.endFrame + 1, times.count))
         }
         for frames in wanted where !frames.isEmpty {
-            try await read(ClosedRange(frames), of: track, in: asset, url: url, times: times, body)
+            try await read(
+                times.span(of: ClosedRange(frames)), of: track, in: asset, url: url, count: frames.count,
+                number: { time in times.number(of: time).flatMap { frames.contains($0) ? $0 : nil } }, body
+            )
         }
     }
 
+    /// Decodes the frames shown at exactly `times` (seconds, ascending, as a reader gave them before) and
+    /// gives `body` each with its place in `times`. Throws when one of them is missing.
+    static func forEachFrame(
+        url: URL,
+        shownAt times: [Double],
+        _ body: (Int, CVPixelBuffer) async throws -> Void
+    ) async throws {
+        guard let first = times.first, let last = times.last else { return }
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+            throw RunnerPoseError.noVideoTrack(url)
+        }
+        let places = Dictionary(times.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        // a hundredth of a second to spare on both sides, for the rounding of the times
+        let span = CMTimeRange(
+            start: CMTime(seconds: max(0, first - 0.01), preferredTimescale: 90_000),
+            end: CMTime(seconds: last + 0.01, preferredTimescale: 90_000)
+        )
+        try await read(
+            span, of: track, in: asset, url: url, count: times.count, number: { places[$0.seconds] }
+        ) { frame in
+            try await body(frame.frameIndex, frame.pixelBuffer)
+        }
+    }
+
+    /// Decodes what is shown in `span` and gives `body` the frames that have a `number`: `count` of them.
     private static func read(
-        _ frames: ClosedRange<Int>,
+        _ span: CMTimeRange,
         of track: AVAssetTrack,
         in asset: AVAsset,
         url: URL,
-        times: FrameTimes,
+        count: Int,
+        number: (CMTime) -> Int?,
         _ body: (DecodedFrame) async throws -> Void
     ) async throws {
         let reader = try AVAssetReader(asset: asset)
@@ -138,7 +168,7 @@ enum VideoFrameReader {
         )
         output.alwaysCopiesSampleData = false
         reader.add(output)
-        reader.timeRange = times.span(of: frames)
+        reader.timeRange = span
 
         guard reader.startReading() else {
             throw reader.error ?? RunnerPoseError.videoUnreadable(url)
@@ -149,7 +179,7 @@ enum VideoFrameReader {
         while reader.status == .reading, let sample = output.copyNextSampleBuffer() {
             try Task.checkCancellation()
             let pts = CMSampleBufferGetPresentationTimeStamp(sample)
-            guard let number = times.number(of: pts), frames.contains(number) else { continue }
+            guard let number = number(pts) else { continue }
             framesRead += 1
             guard let px = CMSampleBufferGetImageBuffer(sample) else { continue }
             let frameSize = CGSize(
@@ -166,8 +196,8 @@ enum VideoFrameReader {
         if reader.status == .failed {
             throw reader.error ?? RunnerPoseError.videoUnreadable(url)
         }
-        guard framesRead == frames.count else {
-            DebugLog.mark("Reader: \(framesRead) of the \(frames.count) frames from \(frames.lowerBound) on")
+        guard framesRead == count else {
+            DebugLog.mark("Reader: \(framesRead) of the \(count) frames from \(span.start.seconds) s on")
             throw RunnerPoseError.videoUnreadable(url)
         }
     }

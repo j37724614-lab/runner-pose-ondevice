@@ -14,6 +14,7 @@ From the repository root, run `scripts/fetch_models.sh --scales l` to stage HRNe
 | `yolo26l.mlpackage` | same release, `yolo26l.mlpackage.zip` | detector candidate — default |
 | `yolo26x.mlpackage` | same release, `yolo26x.mlpackage.zip` | detector candidate — high-accuracy benchmark |
 | `yolo26l_640x384.mlpackage` | `scripts/detector/export_yolo26_coreml.py models/yolo/yolo26l.pt --imgsz 640x384 --int8` | the app's detector for 16:9 video (`DetectorModel.yolo26lWide`) |
+| `yolo26l-seg_384.mlpackage` | `scripts/detector/export_yolo26_coreml.py models/yolo/yolo26l-seg.pt --imgsz 384` | the runner's outline around a long jump's landing (`RunnerSegmenter`) |
 | `yolo26l_1280.mlpackage` | `scripts/detector/export_yolo26_coreml.py models/yolo/yolo26l.pt --imgsz 1280` | detector candidate — Server's 1280 input (`DetectorModel.yolo26l1280`) |
 
 ```bash

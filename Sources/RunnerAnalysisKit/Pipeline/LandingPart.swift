@@ -1,28 +1,27 @@
 import Foundation
 import LongJumpKit
+import RunnerPoseKit
 
-/// What the phone at the pit sends of a long jump before anything else: its 2D poses and the frames
-/// around the landing. Server measures the jump from these alone, while the 3D, the other camera and
-/// the videos are still on their way. Server's rules decide; this only picks the frames they will
-/// want to see.
+/// What the phone at the pit sends of a long jump before anything else: its 2D poses, the runner's
+/// outlines around the landing and the video's first frame. Server measures the jump from these alone,
+/// without a model of its own, while the 3D, the other camera and the videos are still on their way.
+/// Server's rules decide; this only picks the frames they will want to see.
 struct LandingPart: Codable, Sendable {
     /// Raise it when a reader of the old format would misread the new one.
-    static let currentFormat = 1
+    static let currentFormat = 2
 
     var format = LandingPart.currentFormat
     /// As the model found them, like keypoints_2d.json.
     var frames: [Pose2DFrame]
-    /// The frames `video` can show, besides the first.
-    var landing: ClosedRange<Int>
+    var outlines: RunnerOutlines
+    /// For the take-off board, which is found in the first frame.
     var video: VideoExcerpt
 
     /// nil when no landing is seen, or the video's file cannot be taken apart.
-    init?(poses: [Pose2DFrame], video url: URL) throws {
-        guard let landing = Self.landing(in: poses), let video = try VideoExcerpt(of: url, frames: landing) else {
-            return nil
-        }
+    init?(poses: [Pose2DFrame], video url: URL, outliner: any RunnerOutlining) async throws {
+        guard let landing = Self.landing(in: poses), let video = try VideoExcerpt(startOf: url) else { return nil }
         frames = poses
-        self.landing = landing
+        outlines = try await outliner.outlines(in: url, looks: Self.looks(at: landing, in: poses))
         self.video = video
     }
 
@@ -34,9 +33,9 @@ struct LandingPart: Codable, Sendable {
         return url
     }
 
-    /// From a second before the landing until the athlete gets up. Server also looks at the sand just
-    /// before the landing, and its rules are newer than LongJumpKit's: the rest of the second is for
-    /// a landing they see earlier.
+    /// From a quarter of a second before the landing until the athlete gets up. Server compares the sand
+    /// with how it was in the last 0.18 s before the landing. Its rules are newer than LongJumpKit's, but
+    /// saw the landing in the same frame in all of 22 stored jumps (2026-12-30).
     static func landing(in poses: [Pose2DFrame]) -> ClosedRange<Int>? {
         guard let track = PoseTrack(poses) else { return nil }
         let attempt = track.until(JumpEventDetection.findTrimEnd(track).endIndex)
@@ -45,7 +44,27 @@ struct LandingPart: Codable, Sendable {
               let end = attempt.frames.last
         else { return nil }
         let second = Int(track.fps.rounded())
-        return max(0, landing - second)...max(landing, end + second / 6)
+        return max(0, landing - second / 4)...max(landing, end + second / 6)
+    }
+
+    /// Where the runner is in every one of `frames`. One without a detection gets a box between those of
+    /// the detections around it, as on Server.
+    static func looks(at frames: ClosedRange<Int>, in poses: [Pose2DFrame]) -> [RunnerSegmenter.Look] {
+        let detected = poses.compactMap { pose in
+            pose.bboxExtrapolated ? nil : pose.bbox.map { (frame: pose.sourceFrame, box: $0) }
+        }
+        return poses.filter { frames.contains($0.sourceFrame) }.map { pose in
+            var look = RunnerSegmenter.Look(frame: pose.sourceFrame, seconds: pose.timestampSeconds, box: nil)
+            if let before = detected.last(where: { $0.frame <= pose.sourceFrame }),
+               let after = detected.first(where: { $0.frame >= pose.sourceFrame }) {
+                let share = Double(pose.sourceFrame - before.frame) / Double(max(1, after.frame - before.frame))
+                func between(_ edge: KeyPath<Pose2DBoundingBox, Double>) -> Double {
+                    before.box[keyPath: edge] + (after.box[keyPath: edge] - before.box[keyPath: edge]) * share
+                }
+                look.box = BBox(x1: between(\.x1), y1: between(\.y1), x2: between(\.x2), y2: between(\.y2))
+            }
+            return look
+        }
     }
 
     private static let minimumFrames = 10

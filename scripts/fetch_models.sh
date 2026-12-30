@@ -88,13 +88,16 @@ for id in "${POSE_MODELS[@]}"; do
   fi
 done
 
-# ---- the detector for 16:9 video (DetectorModel.yolo26lWide), converted here ----------------
-WIDE_DETECTOR=yolo26l_640x384
-if [[ ! -f "$MODELS_DIR/yolo/$WIDE_DETECTOR.mlpackage/Manifest.json" ]]; then
-  warn "detector missing: $MODELS_DIR/yolo/$WIDE_DETECTOR.mlpackage"
-  warn "Convert it first (scripts/detector/export_yolo26_coreml.py)."
-  exit 1
-fi
+# ---- converted here: the detector for 16:9 video (DetectorModel.yolo26lWide) and the outline of a
+# ---- long jump's landing (RunnerSegmenter) --------------------------------------------------
+CONVERTED_YOLO=(yolo26l_640x384 yolo26l-seg_384)
+for name in "${CONVERTED_YOLO[@]}"; do
+  if [[ ! -f "$MODELS_DIR/yolo/$name.mlpackage/Manifest.json" ]]; then
+    warn "model missing: $MODELS_DIR/yolo/$name.mlpackage"
+    warn "Convert it first (scripts/detector/export_yolo26_coreml.py)."
+    exit 1
+  fi
+done
 
 # ---- MotionAGFormer small/AP3D, fixed 81-frame Core ML package ------------
 MOTIONAGFORMER_DST="$MODELS_DIR/coreml/MotionAGFormerSmall81.mlpackage"
@@ -177,7 +180,9 @@ if [[ "$STAGE" -eq 1 ]]; then
     src="$MODELS_DIR/yolo/yolo26${s}.mlpackage"
     [[ -d "$src" ]] && cp -R "$src" "$RES_DIR/"
   done
-  cp -R "$MODELS_DIR/yolo/$WIDE_DETECTOR.mlpackage" "$RES_DIR/"
+  for name in "${CONVERTED_YOLO[@]}"; do
+    cp -R "$MODELS_DIR/yolo/$name.mlpackage" "$RES_DIR/"
+  done
   if [[ -d "$MOTIONAGFORMER_DST" ]]; then
     log "staging MotionAGFormer small/81 into $ANALYSIS_RES_DIR"
     cp -R "$MOTIONAGFORMER_DST" "$ANALYSIS_RES_DIR/MotionAGFormerSmall81.mlpackage"

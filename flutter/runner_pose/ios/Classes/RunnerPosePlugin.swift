@@ -30,6 +30,7 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
         // for this load rather than starting another.
         Task.detached(priority: .utility) {
             await RunnerPose2DAdapter.preload()
+            await KeptRunnerSegmenter.preload()
         }
     }
 
@@ -120,6 +121,7 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
         RunnerAnalysisEngine(
             pose2D: RunnerPose2DAdapter(),
             pose3D: CoreMLMotionAGFormerPredictor.isBundled ? OnDemandMotionAGFormer3DProcessor() : nil,
+            outliner: KeptRunnerSegmenter(),
             storage: LocalAnalysisResultStore(rootURL: directory),
             breadcrumbs: trail
         )

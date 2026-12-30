@@ -1,4 +1,5 @@
 import Foundation
+import RunnerPoseKit
 import XCTest
 @testable import RunnerAnalysisKit
 
@@ -147,31 +148,39 @@ final class CameraPartTests: XCTestCase {
         XCTAssertEqual(events.first { $0.stage == .sync }?.status, .skipped)
     }
 
-    /// Server measures the jump from the landing while the 3D is still to come.
-    func testThePitCameraHandsOverTheLandingBeforeThe3D() async throws {
+    /// Server measures the jump from the landing while the 3D is still being made.
+    func testThePitCameraHandsOverTheLandingBesideThe3D() async throws {
         var request = only(1, of: try twoCameras())
         request.analysisKind = .longJump
         request.cameras[0].calibration = nil
         request.cameras[0].video.uri = LandingPartTests.video.path
-        let events = await collect(
-            await engine(pose2D: JumpPoses()).analyzeCamera(request, into: directory)
-        )
-        XCTAssertEqual(events.map(\.stage), [
-            .validating, .validating, .pose2d, .pose2d, .sync, .pose3d, .pose3d, .export, .export, .completed,
+        let landed = Signal()
+        var events: [AnalysisEvent] = []
+        // this 3D is not done before the landing is out
+        for await event in await engine(
+            pose2D: JumpPoses(), pose3D: PoseDerived3D(after: landed), outliner: SquareOutlines()
+        ).analyzeCamera(request, into: directory) {
+            events.append(event)
+            if event.stage == .sync { await landed.send() }
+        }
+        XCTAssertEqual(events.map(\.sequence), Array(events.indices))
+        XCTAssertEqual(events.map(\.stage).filter { $0 != .sync }, [
+            .validating, .validating, .pose2d, .pose2d, .pose3d, .pose3d, .export, .export, .completed,
         ])
         let path = try XCTUnwrap(events.first { $0.stage == .sync }?.message)
         XCTAssertEqual(URL(fileURLWithPath: path).lastPathComponent, "\(take.uuidString)-landing.json")
         let part = try JSONDecoder().decode(LandingPart.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         XCTAssertEqual(part.frames, SyntheticJump.poses())
+        XCTAssertEqual(part.outlines.frames.first?.runs, [1, 2, 1])
         XCTAssertNil(try videoStart(events)) // the landing has it
 
         // the camera at the runway sees no landing worth sending, but Server needs its frame times
         request.cameras[0].calibration = try twoCameras().cameras[1].calibration
         let runway = await collect(
-            await engine(pose2D: JumpPoses()).analyzeCamera(request, into: directory)
+            await engine(pose2D: JumpPoses(), outliner: SquareOutlines()).analyzeCamera(request, into: directory)
         )
         XCTAssertFalse(runway.contains { $0.stage == .sync })
-        XCTAssertEqual(try videoStart(runway), try VideoExcerpt(of: LandingPartTests.video, frames: 0...0))
+        XCTAssertEqual(try videoStart(runway), try VideoExcerpt(startOf: LandingPartTests.video))
 
         // a run is finished by the phones, and a file that is no video does not stop the analysis
         for (kind, video) in [
@@ -182,6 +191,26 @@ final class CameraPartTests: XCTestCase {
             request.cameras[0].video.uri = video.path
             let events = await collect(await engine().analyzeCamera(request, into: directory))
             XCTAssertNil(try videoStart(events), "\(kind)")
+        }
+    }
+
+    /// The jump is then measured when everything is there.
+    func testAFailedOutlineDoesNotStopTheAnalysis() async throws {
+        struct NoModel: RunnerOutlining {
+            func outlines(in video: URL, looks: [RunnerSegmenter.Look]) async throws -> RunnerOutlines {
+                throw RunnerPoseError.modelResourceMissing("model")
+            }
+        }
+        var request = only(1, of: try twoCameras())
+        request.analysisKind = .longJump
+        request.cameras[0].calibration = nil
+        request.cameras[0].video.uri = LandingPartTests.video.path
+        for outliner in [NoModel(), nil] {
+            let events = await collect(
+                await engine(pose2D: JumpPoses(), outliner: outliner).analyzeCamera(request, into: directory)
+            )
+            XCTAssertEqual(events.last?.stage, .completed)
+            XCTAssertEqual(events.filter { $0.stage == .sync }.map(\.status), [.skipped])
         }
     }
 
@@ -200,9 +229,10 @@ final class CameraPartTests: XCTestCase {
     private func engine(
         store: RecordingStore = RecordingStore(),
         pose2D: any Analysis2DProcessing = StoredPoses(),
-        pose3D: (any Analysis3DProcessing)? = PoseDerived3D()
+        pose3D: (any Analysis3DProcessing)? = PoseDerived3D(),
+        outliner: (any RunnerOutlining)? = nil
     ) -> RunnerAnalysisEngine {
-        RunnerAnalysisEngine(pose2D: pose2D, pose3D: pose3D, storage: store)
+        RunnerAnalysisEngine(pose2D: pose2D, pose3D: pose3D, outliner: outliner, storage: store)
     }
 
     private func part(
@@ -302,9 +332,28 @@ private struct JumpPoses: Analysis2DProcessing {
     }
 }
 
+/// Something that happens once, to wait for.
+private actor Signal {
+    private var happened = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func send() {
+        happened = true
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+
+    func wait() async {
+        if !happened { await withCheckedContinuation { waiting.append($0) } }
+    }
+}
+
 /// Stands in for MotionAGFormer: joints that depend on that camera's 2D and lines only.
 private struct PoseDerived3D: Analysis3DProcessing {
+    var after: Signal?
+
     func process(pose2D: Analysis2DResult, request: AnalysisRequest) async throws -> Analysis3DResult {
+        await after?.wait()
         let startX = Dictionary(uniqueKeysWithValues: request.cameras.map {
             ($0.cameraIndex, $0.calibration?.startLine?[0].x ?? 0)
         })

@@ -80,6 +80,7 @@ public struct SystemAnalysisClock: AnalysisClock {
 public actor RunnerAnalysisEngine {
     private let pose2D: any Analysis2DProcessing
     private let pose3D: (any Analysis3DProcessing)?
+    private let outliner: (any RunnerOutlining)?
     private let kinematics: any AnalysisKinematicsProcessing
     private let gait: any AnalysisGaitProcessing
     private let storage: any AnalysisResultStoring
@@ -91,6 +92,7 @@ public actor RunnerAnalysisEngine {
     public init(
         pose2D: any Analysis2DProcessing,
         pose3D: (any Analysis3DProcessing)? = nil,
+        outliner: (any RunnerOutlining)? = nil,
         kinematics: any AnalysisKinematicsProcessing = ServerAlignedKinematicsProcessor(),
         gait: any AnalysisGaitProcessing = ServerAlignedGaitProcessor(),
         storage: any AnalysisResultStoring,
@@ -99,6 +101,7 @@ public actor RunnerAnalysisEngine {
     ) {
         self.pose2D = pose2D
         self.pose3D = pose3D
+        self.outliner = outliner
         self.kinematics = kinematics
         self.gait = gait
         self.storage = storage
@@ -126,9 +129,9 @@ public actor RunnerAnalysisEngine {
     /// `directory` as a ``CameraPart``. The `completed` event's message is that file's path.
     /// Fails when the runner is not in the video: a take must not be combined without a camera.
     /// Server's rules finish a long jump from its parts, not ``combine``. The camera at its pit (the
-    /// one without a calibration) first writes a ``LandingPart``, for Server to measure the jump
-    /// while the rest goes on: the message of the completed `sync` event is that file's path. The
-    /// event is `skipped` when there is no landing to send.
+    /// one without a calibration) also writes a ``LandingPart``, for Server to measure the jump
+    /// while the rest goes on: the message of the completed `sync` event, which comes at any time after
+    /// the 2D, is that file's path. The event is `skipped` when there is no landing to send.
     public func analyzeCamera(
         _ request: AnalysisRequest,
         into directory: URL
@@ -140,13 +143,14 @@ public actor RunnerAnalysisEngine {
                     throw RunnerAnalysisError.invalidRequest("A camera part needs exactly one camera.")
                 }
             }
-            var request = request
-            request.outputPolicy.includeOverlays = false // as for any take of several cameras
+            var withoutOverlays = request
+            withoutOverlays.outputPolicy.includeOverlays = false // as for any take of several cameras
+            let request = withoutOverlays
             let detected2D = try await engine.detect2D(request, run: run)
-            if Self.isAtPit(request) {
-                Self.handOverLanding(of: detected2D, request: request, into: directory, run: run)
-            }
+            // Beside the 3D: that runs on the CPU, the outlines on the Neural Engine.
+            async let landing: Void = engine.handOverLanding(of: detected2D, request: request, into: directory, run: run)
             let stages = try await engine.cameraStages(detected2D, request: request, run: run)
+            await landing
             guard stages.corrected2D.frames.contains(where: \.valid) else {
                 throw RunnerAnalysisError.processingFailed("No runner was found in this camera's video.")
             }
@@ -254,19 +258,21 @@ public actor RunnerAnalysisEngine {
     /// nil when Server does not need it or the file cannot be taken apart: it then waits for the video.
     private static func videoStart(for request: AnalysisRequest) -> VideoExcerpt? {
         guard request.analysisKind == .longJump, !isAtPit(request) else { return nil }
-        return try? VideoExcerpt(of: RunnerPose2DAdapter.videoURL(from: request.cameras[0].video.uri), frames: 0...0)
+        return try? VideoExcerpt(startOf: RunnerPose2DAdapter.videoURL(from: request.cameras[0].video.uri))
     }
 
     /// Only a head start for Server: without it the jump is measured when everything is there.
-    private static func handOverLanding(
+    private nonisolated func handOverLanding(
         of detected2D: Analysis2DResult,
         request: AnalysisRequest,
         into directory: URL,
         run: AnalysisRun
-    ) {
+    ) async {
+        guard Self.isAtPit(request) else { return }
+        guard let outliner else { return run.emit(.sync, .skipped, message: "No model for the runner's outline.") }
         do {
             let video = try RunnerPose2DAdapter.videoURL(from: request.cameras[0].video.uri)
-            guard let part = try LandingPart(poses: detected2D.frames, video: video) else {
+            guard let part = try await LandingPart(poses: detected2D.frames, video: video, outliner: outliner) else {
                 return run.emit(.sync, .skipped, message: "No landing was seen.")
             }
             let url = try part.write(into: directory, requestID: request.requestID)

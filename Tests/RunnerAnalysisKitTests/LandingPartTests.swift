@@ -1,4 +1,5 @@
 import Foundation
+import RunnerPoseKit
 import XCTest
 @testable import RunnerAnalysisKit
 
@@ -19,30 +20,23 @@ final class LandingPartTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func testAnExcerptIsTheFilesOwnBytesFromTheKeyFrameOn() throws {
+    func testAnExcerptIsTheFilesOwnBytesOfItsStart() throws {
         let file = try Data(contentsOf: Self.video), packets = try Self.packets()
-        let excerpt = try XCTUnwrap(try VideoExcerpt(of: Self.video, frames: 100...110))
+        let excerpt = try XCTUnwrap(try VideoExcerpt(startOf: Self.video))
         XCTAssertEqual(excerpt.fileSize, file.count)
         var isThere = [Bool](repeating: false, count: file.count)
         for piece in excerpt.pieces {
             XCTAssertEqual(piece.data, file[piece.offset..<(piece.offset + piece.data.count)])
             for index in piece.data.indices { isThere[piece.offset + index] = true }
         }
-        // the first frame with the 16 after it; frame 60 is the last key frame before 100 - 16
-        let needed = Array(0...16) + Array(60...126)
+        // the first frame with the 16 after it
+        let needed = Array(0...16)
         XCTAssertTrue(needed.allSatisfy { packets[$0].allSatisfy { isThere[$0] } })
         // 18 is stored before 16
         let sent = packets.indices.filter { packets[$0].allSatisfy { isThere[$0] } }
-        XCTAssertEqual(sent, (needed + [18]).sorted())
+        XCTAssertEqual(sent, needed + [18])
         // the file's index, which is behind the frames
         XCTAssertTrue(isThere[(try XCTUnwrap(packets.map(\.upperBound).max()) + 1000)...].allSatisfy { $0 })
-    }
-
-    func testAnExcerptEndsWithTheVideo() throws {
-        let packets = try Self.packets()
-        let excerpt = try XCTUnwrap(try VideoExcerpt(of: Self.video, frames: 170...500))
-        let last = packets[179]
-        XCTAssertTrue(excerpt.pieces.contains { ($0.offset..<($0.offset + $0.data.count)).contains(last.lowerBound) })
     }
 
     func testAFileThatIsNoWholeVideoHasNoExcerpt() throws {
@@ -50,14 +44,14 @@ final class LandingPartTests: XCTestCase {
         for (name, bytes) in [("cut", file.prefix(file.count / 2)), ("text", Data("not a video".utf8)), ("empty", Data())] {
             let url = directory.appendingPathComponent(name)
             try bytes.write(to: url)
-            XCTAssertNil(try VideoExcerpt(of: url, frames: 0...1), name)
+            XCTAssertNil(try VideoExcerpt(startOf: url), name)
         }
     }
 
-    func testTheLandingIsShownFromASecondBeforeUntilTheAthleteIsUp() throws {
+    func testTheLandingIsFromAQuarterSecondBeforeUntilTheAthleteIsUp() throws {
         let jump = SyntheticJump.poses()
         let landing = try XCTUnwrap(LandingPart.landing(in: jump))
-        XCTAssertTrue((SyntheticJump.landing - 65...SyntheticJump.landing - 55).contains(landing.lowerBound), "\(landing)")
+        XCTAssertTrue((SyntheticJump.landing - 20...SyntheticJump.landing - 11).contains(landing.lowerBound), "\(landing)")
         XCTAssertTrue((SyntheticJump.isUp...SyntheticJump.isUp + 25).contains(landing.upperBound), "\(landing)")
         // a gap in the skeletons does not shift the frame numbers
         let gap = try XCTUnwrap(LandingPart.landing(in: SyntheticJump.poses(missing: 40..<44)))
@@ -71,14 +65,38 @@ final class LandingPartTests: XCTestCase {
         XCTAssertNil(LandingPart.landing(in: Array(SyntheticJump.poses().prefix(SyntheticJump.takeoff - 20))))
     }
 
-    func testAPartIsReadBackAsItWas() throws {
+    func testAFrameWithoutADetectionIsLookedAtBetweenItsNeighbours() {
+        var poses = Array(SyntheticJump.poses()[0..<9])
+        poses[0].bbox = nil
+        poses[3].bbox = nil
+        poses[4].bboxExtrapolated = true
+        poses[4].bbox?.x1 = 0
+        poses[8].bbox = nil
+        let looks = LandingPart.looks(at: 0...8, in: poses)
+        XCTAssertEqual(looks.map(\.frame), Array(0...8))
+        XCTAssertEqual(looks.map(\.seconds), poses.map(\.timestampSeconds))
+        XCTAssertNil(looks[0].box) // nothing before it
+        XCTAssertNil(looks[8].box)
+        // the runner moves 10 px a frame
+        XCTAssertEqual(looks[1...7].map { $0.box!.x1 }, (1...7).map { 50 + 10 * Double($0) })
+        XCTAssertEqual(LandingPart.looks(at: 2...3, in: poses).map(\.box), [looks[2].box, looks[3].box])
+    }
+
+    func testAPartIsReadBackAsItWas() async throws {
         let poses = SyntheticJump.poses()
-        let part = try XCTUnwrap(try LandingPart(poses: poses, video: Self.video))
+        let made = try await LandingPart(poses: poses, video: Self.video, outliner: SquareOutlines())
+        let part = try XCTUnwrap(made)
         let url = try part.write(into: directory.appendingPathComponent("parts"), requestID: UUID())
         let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        // what Server's utils/early_result.py reads
-        XCTAssertEqual(json["format"] as? Int, 1)
-        XCTAssertEqual(json["landing"] as? [Int], [part.landing.lowerBound, part.landing.upperBound])
+        // what Server's utils/early_result.py and core/longjump/given_outlines.py read
+        XCTAssertEqual(json["format"] as? Int, 2)
+        let outlines = try XCTUnwrap(json["outlines"] as? [String: Any])
+        XCTAssertEqual([outlines["width"], outlines["height"]] as? [Int], [640, 360])
+        let seen = try XCTUnwrap(outlines["frames"] as? [[String: Any]])
+        XCTAssertEqual(seen.map { $0["frame"] as? Int }, Array(try XCTUnwrap(LandingPart.landing(in: poses))))
+        XCTAssertEqual(seen[0]["roi"] as? [Int], [0, 0, 2, 2])
+        XCTAssertEqual(seen[0]["runs"] as? [Int], [1, 2, 1])
+        XCTAssertNil(seen[1]["runs"]) // no runner found
         XCTAssertEqual((json["frames"] as? [[String: Any]])?.last?["source_frame"] as? Int, poses.last?.sourceFrame)
         let video = try XCTUnwrap(json["video"] as? [String: Any])
         XCTAssertEqual(video["fileSize"] as? Int, part.video.fileSize)
@@ -100,6 +118,15 @@ final class LandingPartTests: XCTestCase {
             .map { (shown: Int($0[0])!, size: Int($0[1])!, start: Int($0[2])!) }
             .sorted { $0.shown < $1.shown }
             .map { $0.start..<($0.start + $0.size) }
+    }
+}
+
+/// Stands in for the segmentation model: the same few pixels in every other frame.
+struct SquareOutlines: RunnerOutlining {
+    func outlines(in video: URL, looks: [RunnerSegmenter.Look]) async throws -> RunnerOutlines {
+        RunnerOutlines(width: 640, height: 360, frames: looks.enumerated().map { place, look in
+            .init(frame: look.frame, roi: [0, 0, 2, 2], runs: place % 2 == 0 ? [1, 2, 1] : nil)
+        })
     }
 }
 

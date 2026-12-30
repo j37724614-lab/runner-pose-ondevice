@@ -3,7 +3,7 @@ import Foundation
 /// One run of ``RunnerAnalysisEngine`` as it is told to the outside: the event stream, the trail on
 /// disk, the resource trace and the stage list of the manifest, kept in step with each other.
 ///
-/// Used by the run's own task only, one call at a time.
+/// Used by the run's own task only, one call at a time; ``emit`` may come from any task.
 final class AnalysisRun: @unchecked Sendable {
     let runID: UUID
     let sampler = AnalysisResourceSampler()
@@ -16,6 +16,7 @@ final class AnalysisRun: @unchecked Sendable {
     private let clock: any AnalysisClock
     private let breadcrumbs: AnalysisBreadcrumbs?
     private let continuation: AsyncStream<AnalysisEvent>.Continuation
+    private let emitting = NSLock()
     private var sequence = 0
 
     init(
@@ -88,6 +89,8 @@ final class AnalysisRun: @unchecked Sendable {
         var line = "\(stage.rawValue) \(status.rawValue)"
         if let message { line += " | \(message)" }
         if let error { line += " | \(error.code): \(error.message)" }
+        emitting.lock()
+        defer { emitting.unlock() }
         breadcrumbs?.mark(line)
         continuation.yield(AnalysisEvent(
             requestID: requestID,
