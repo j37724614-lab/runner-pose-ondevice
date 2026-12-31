@@ -207,7 +207,8 @@ enum SyntheticJump {
         (0..<280).filter { !missing.contains($0) }.map { frame in
             let hipX = 100 + 10 * Double(min(frame, landing))
             let time = Double(frame - takeoff) / Double(landing - takeoff) // 0...1 in the air
-            let rise = (0...1).contains(time) ? 240 * time * (1 - time) : 0
+            // the feet come down 10 px a frame at the end, 5 % of the body height, as in the field jumps
+            let rise = (0...1).contains(time) ? 400 * time * (1 - time) : 0
             let height = (landing..<isUp).contains(frame) ? 100.0 : 200.0
             let feet = 700 - rise
             let joints = AnalysisCoordinateSystem.wholeBody23JointOrder.map { name -> Pose2DJoint in
