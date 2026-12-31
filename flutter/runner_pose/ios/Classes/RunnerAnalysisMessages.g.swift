@@ -453,6 +453,11 @@ protocol RunnerAnalysisHostApi {
   /// JPEG of the first frame with the video's rotation applied — the frame
   /// Server's upload thumbnail shows — for picking calibration anchors.
   func extractFirstFrame(videoPath: String, completion: @escaping (Result<FlutterStandardTypedData, Error>) -> Void)
+  /// Draws on the video at [videoPath] what the server's file at [drawingPath]
+  /// says and writes the review video to [outputPath].
+  func drawReviewVideo(videoPath: String, drawingPath: String, outputPath: String, completion: @escaping (Result<Void, Error>) -> Void)
+  /// Stops it; drawReviewVideo then fails, and leaves no file.
+  func cancelReviewVideo() throws
 }
 
 /// Generated setup class from Pigeon to handle messages through the `binaryMessenger`.
@@ -602,6 +607,41 @@ class RunnerAnalysisHostApiSetup {
       }
     } else {
       extractFirstFrameChannel.setMessageHandler(nil)
+    }
+    /// Draws on the video at [videoPath] what the server's file at [drawingPath]
+    /// says and writes the review video to [outputPath].
+    let drawReviewVideoChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.drawReviewVideo\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      drawReviewVideoChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let videoPathArg = args[0] as! String
+        let drawingPathArg = args[1] as! String
+        let outputPathArg = args[2] as! String
+        api.drawReviewVideo(videoPath: videoPathArg, drawingPath: drawingPathArg, outputPath: outputPathArg) { result in
+          switch result {
+          case .success:
+            reply(wrapResult(nil))
+          case .failure(let error):
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      drawReviewVideoChannel.setMessageHandler(nil)
+    }
+    /// Stops it; drawReviewVideo then fails, and leaves no file.
+    let cancelReviewVideoChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.cancelReviewVideo\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      cancelReviewVideoChannel.setMessageHandler { _, reply in
+        do {
+          try api.cancelReviewVideo()
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      cancelReviewVideoChannel.setMessageHandler(nil)
     }
   }
 }

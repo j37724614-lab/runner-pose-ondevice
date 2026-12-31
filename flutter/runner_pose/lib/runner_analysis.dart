@@ -181,12 +181,32 @@ class LocalTakeParts {
   final int cameraCount;
 }
 
+/// A review video to draw on the phone that filmed it.
+class LocalReviewVideo {
+  const LocalReviewVideo({
+    required this.videoPath,
+    required this.drawingPath,
+    required this.outputPath,
+  });
+
+  /// What this phone filmed.
+  final String videoPath;
+
+  /// What to draw on it, as the server wrote it down.
+  final String drawingPath;
+
+  /// Where the review video goes.
+  final String outputPath;
+}
+
 abstract interface class RunnerAnalysisPlatform {
   Stream<LocalAnalysisEvent> analyze(LocalAnalysisRequest request);
   Stream<LocalAnalysisEvent> analyzeCamera(LocalAnalysisRequest request);
   Future<void> startWhileFilming(LocalAnalysisRequest request, String partsFolder);
   Future<void> cancelWhileFilming();
   Stream<LocalAnalysisEvent> combine(LocalTakeParts take);
+  Future<void> drawReviewVideo(LocalReviewVideo video);
+  Future<void> cancelReviewVideo();
   Future<void> cancel();
   Future<void> dispose();
 }
@@ -222,6 +242,14 @@ class RunnerAnalysis {
   /// is a result bundle, the one [analyze] makes when one phone has all videos.
   Stream<LocalAnalysisEvent> combine(LocalTakeParts take) =>
       _platform.combine(take);
+
+  /// Writes a review video; throws when it cannot be made. It does not wait for,
+  /// nor stop, an analysis.
+  Future<void> drawReviewVideo(LocalReviewVideo video) =>
+      _platform.drawReviewVideo(video);
+
+  /// Stops [drawReviewVideo], which then throws.
+  Future<void> cancelReviewVideo() => _platform.cancelReviewVideo();
 
   Future<void> cancel() => _platform.cancel();
 
@@ -319,6 +347,13 @@ class PigeonRunnerAnalysisPlatform
       unawaited(events.close());
     }
   }
+
+  @override
+  Future<void> drawReviewVideo(LocalReviewVideo video) => _hostApi
+      .drawReviewVideo(video.videoPath, video.drawingPath, video.outputPath);
+
+  @override
+  Future<void> cancelReviewVideo() => _hostApi.cancelReviewVideo();
 
   @override
   Future<void> cancel() => _hostApi.cancelAnalysis();

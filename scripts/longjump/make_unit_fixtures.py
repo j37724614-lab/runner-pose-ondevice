@@ -15,6 +15,7 @@ Encoding: NaN / +inf / -inf are the strings "nan" / "inf" / "-inf" (JSON has no 
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 from pathlib import Path
@@ -22,6 +23,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import scipy
+from PIL import Image
 from scipy.ndimage import median_filter
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -373,10 +375,71 @@ def opencv(rng: np.random.Generator) -> dict:
     }
 
 
+def review_drawing() -> dict:
+    """A drawing file as the server writes it for the phones (its core/review_drawing.py), one kind of
+    shape per picture, and the same shapes drawn by OpenCV and PIL over the same background."""
+    rng = np.random.default_rng(20261230)
+    width, height = 160, 120
+    background = rng.integers(0, 256, (height, width, 3), np.uint8)
+    rgba = np.zeros((30, 40, 4), np.uint8)
+    rgba[4:26, 5:35] = rng.integers(0, 256, (22, 30, 4), np.uint8)
+
+    def point():
+        return int(rng.integers(-15, width + 15)), int(rng.integers(-15, height + 15))
+
+    def color():
+        return tuple(int(c) for c in rng.integers(0, 256, 3))  # red, green, blue
+
+    lines = [(point(), point(), thickness, color()) for thickness in (1, 2, 3, 4, 5, 6)]
+    circles = [(point(), radius, thickness, color())
+               for radius, thickness in ((2, -1), (3, -1), (4, -1), (9, -1), (6, 2), (9, 4))]
+    pictures = []
+    for smooth in (0, 1):
+        line_type = cv2.LINE_AA if smooth else cv2.LINE_8
+        for kind, shapes in (("lines", lines), ("circles", circles)):
+            image, numbers = background.copy(), []
+            for *places, thickness, rgb in shapes:
+                packed = rgb[0] << 16 | rgb[1] << 8 | rgb[2]
+                if kind == "lines":
+                    (x0, y0), (x1, y1) = places
+                    cv2.line(image, (x0, y0), (x1, y1), rgb[::-1], thickness, line_type)
+                    numbers += [0, x0, y0, x1, y1, thickness, packed, smooth]
+                else:
+                    (x, y), radius = places
+                    cv2.circle(image, (x, y), radius, rgb[::-1], thickness, line_type)
+                    numbers += [1, x, y, radius, thickness, packed, smooth]
+            pictures.append((f"{'smooth ' * smooth}{kind}", numbers, image))
+    picture = Image.fromarray(background[..., ::-1]).convert("RGBA")
+    corners = [(20, 30), (-12, 100), (140, -9)]
+    for corner in corners:
+        layer = Image.new("RGBA", picture.size)
+        layer.paste(Image.fromarray(rgba), corner)
+        picture.alpha_composite(layer)
+    pictures.append((
+        "patches",
+        [number for corner in corners for number in (2, 0, *corner)],
+        np.asarray(picture.convert("RGB"))[..., ::-1],
+    ))
+
+    def text(array):
+        return base64.b64encode(np.ascontiguousarray(array).tobytes()).decode()
+
+    return {
+        "drawing": {
+            "format": 1, "width": width, "height": height, "fps": 59.94,
+            "patches": [{"width": 40, "height": 30, "rgba": text(rgba)}],
+            "frames": [{"source": 7 + n, "shapes": numbers} for n, (_, numbers, _) in enumerate(pictures)],
+        },
+        "background_bgr": text(background),
+        "expected": [{"name": name, "bgr": text(image)} for name, _, image in pictures],
+    }
+
+
 def main() -> None:
     rng = np.random.default_rng(20261119)
     write("numerics", numerics(rng))
     write("opencv", opencv(rng))
+    write("review_drawing", review_drawing())
     print("FNV-1a check:", fnv1a64(b"long jump"))
 
 

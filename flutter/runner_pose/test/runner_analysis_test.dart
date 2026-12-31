@@ -32,6 +32,12 @@ class FakeRunnerAnalysisPlatform implements RunnerAnalysisPlatform {
   Stream<LocalAnalysisEvent> combine(LocalTakeParts take) => events.stream;
 
   @override
+  Future<void> drawReviewVideo(LocalReviewVideo video) async {}
+
+  @override
+  Future<void> cancelReviewVideo() async {}
+
+  @override
   Future<void> cancel() async => cancelCalls++;
 
   @override
@@ -358,6 +364,62 @@ void main() {
       2,
     ]);
     await platform.dispose();
+  });
+
+  test('a review video is drawn by its own native call, and says when it fails',
+      () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final channel = BasicMessageChannel<Object?>(
+      'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.drawReviewVideo',
+      RunnerAnalysisHostApi.pigeonChannelCodec,
+      binaryMessenger: messenger,
+    );
+    final asked = <Object?>[];
+    var answer = <Object?>[null];
+    messenger.setMockDecodedMessageHandler<Object?>(channel, (message) async {
+      asked.add(message);
+      return answer;
+    });
+    addTearDown(
+        () => messenger.setMockDecodedMessageHandler<Object?>(channel, null));
+
+    final analysis = RunnerAnalysis(
+        platform: PigeonRunnerAnalysisPlatform(binaryMessenger: messenger));
+    const video = LocalReviewVideo(
+      videoPath: '/tmp/cam1.mp4',
+      drawingPath: '/tmp/drawing.json',
+      outputPath: '/tmp/review.mp4',
+    );
+    await analysis.drawReviewVideo(video);
+    expect(asked.single,
+        ['/tmp/cam1.mp4', '/tmp/drawing.json', '/tmp/review.mp4']);
+
+    answer = ['error', 'another video', null];
+    await expectLater(
+        analysis.drawReviewVideo(video), throwsA(isA<PlatformException>()));
+  });
+
+  test('stopping a review video is its own native call', () async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final channel = BasicMessageChannel<Object?>(
+      'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.cancelReviewVideo',
+      RunnerAnalysisHostApi.pigeonChannelCodec,
+      binaryMessenger: messenger,
+    );
+    var calls = 0;
+    messenger.setMockDecodedMessageHandler<Object?>(channel, (_) async {
+      calls++;
+      return <Object?>[null];
+    });
+    addTearDown(
+        () => messenger.setMockDecodedMessageHandler<Object?>(channel, null));
+
+    await RunnerAnalysis(
+            platform: PigeonRunnerAnalysisPlatform(binaryMessenger: messenger))
+        .cancelReviewVideo();
+    expect(calls, 1);
   });
 
   test('extractFirstFrame sends the video path and returns JPEG bytes',

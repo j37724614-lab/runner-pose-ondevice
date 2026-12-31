@@ -204,6 +204,15 @@ abstract class RunnerAnalysisHostApi {
   /// Server's upload thumbnail shows — for picking calibration anchors.
   @async
   Uint8List extractFirstFrame(String videoPath);
+
+  /// Draws on the video at [videoPath] what the server's file at [drawingPath]
+  /// says and writes the review video to [outputPath].
+  @async
+  void drawReviewVideo(
+      String videoPath, String drawingPath, String outputPath);
+
+  /// Stops it; drawReviewVideo then fails, and leaves no file.
+  void cancelReviewVideo();
 }
 
 @FlutterApi()

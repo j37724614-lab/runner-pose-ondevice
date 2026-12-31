@@ -15,6 +15,7 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
     private let flutterAPI: RunnerAnalysisFlutterApi
     private var analysisEngine: RunnerAnalysisEngine?
     private var analysisTask: Task<Void, Never>?
+    private var reviewVideoTask: Task<Void, Never>?
     /// The 2D of the take that is being filmed.
     private var live: LiveCameraPoses?
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
@@ -234,6 +235,31 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
                 completion(.failure(error))
             }
         }
+    }
+
+    func drawReviewVideo(
+        videoPath: String,
+        drawingPath: String,
+        outputPath: String,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        reviewVideoTask = Task.detached(priority: .userInitiated) {
+            do {
+                try await ReviewVideoWriter.write(
+                    drawingAt: URL(fileURLWithPath: drawingPath),
+                    over: URL(fileURLWithPath: videoPath),
+                    to: URL(fileURLWithPath: outputPath)
+                )
+                completion(.success(()))
+            } catch {
+                completion(.failure(error))
+            }
+        }
+    }
+
+    func cancelReviewVideo() throws {
+        reviewVideoTask?.cancel()
+        reviewVideoTask = nil
     }
 
     /// Flutter platform-channel calls must originate on the platform thread.
