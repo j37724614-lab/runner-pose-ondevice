@@ -24,11 +24,26 @@ struct PosePipeline {
         var perFrame: [PerFrameRow]
     }
 
+    enum Video {
+        case file(URL)
+        /// Still being filmed, at `fps` frames per second. Only for `RunnerSelection.wholeTrack`: the
+        /// other needs the run's direction before its first frame.
+        case live(LiveVideo, fps: Double)
+
+        var url: URL {
+            switch self {
+            case .file(let url): return url
+            case .live(let video, _): return video.url
+            }
+        }
+    }
+
     func run(
-        url: URL,
+        _ video: Video,
         conditions base: BenchReport.Conditions,
         onPose: (RunnerPose) -> Void
     ) async throws -> Output {
+        let url = video.url
         DebugLog.mark("Pipeline: begin url=\(url.lastPathComponent)")
         let wall0 = Date()
         var timer = StageTimer()
@@ -36,11 +51,27 @@ struct PosePipeline {
         let thermal = ThermalSampler(); thermal.start()
         defer { mem.stop(); thermal.stop() }
 
+        let poseWorker = PoseWorker(estimator: poseEstimator, decoder: decoder, spec: modelSpec)
+        let wholeTrackPass = self.config.runnerSelection == .wholeTrack
+            ? WholeTrackPass(
+                config: self.config, detector: detector, cropWarp: cropWarp, poseWorker: poseWorker,
+                smoothsCrop: modelSpec.output.kind != .simcc
+            )
+            : nil
+
         // ---- S0 prescan ----
         let prescan = PrescanFilter(config: self.config, detector: detector)
-        let prescanT0 = DispatchTime.now().uptimeNanoseconds
-        let prescanResult = try await prescan.scan(url: url)
-        timer.record(.prescan, ms: Double(DispatchTime.now().uptimeNanoseconds - prescanT0) / 1_000_000)
+        let prescanResult: PrescanFilter.Result
+        switch video {
+        case .file:
+            let prescanT0 = DispatchTime.now().uptimeNanoseconds
+            prescanResult = try await prescan.scan(url: url)
+            timer.record(.prescan, ms: StageTimer.elapsedMs(since: prescanT0))
+        case .live(let video, let fps):
+            guard let wholeTrackPass else { preconditionFailure("a live video needs the whole-track pass") }
+            prescanResult = try await follow(video, prescan: LivePrescan(filter: prescan, fps: fps), wholeTrackPass)
+            timer.record(.prescan, ms: prescanResult.elapsed * 1000)
+        }
         DebugLog.mark(
             "Pipeline: prescan done ranges=\(prescanResult.ranges.count) keptFrames=\(prescanResult.ranges.reduce(0) { $0 + $1.numFrames }) totalFrames=\(prescanResult.totalFrames)"
         )
@@ -59,7 +90,11 @@ struct PosePipeline {
         let config = orientedConfig
 
         // ---- S1..S5 over the valid ranges ----
-        let videoInfo = try await VideoFrameReader.info(for: url)
+        var videoInfo = try await VideoFrameReader.info(for: url)
+        if case .live(_, let fps) = video {
+            videoInfo.nominalFPS = fps // the parts' header does not know it
+            videoInfo.totalFrames = prescanResult.totalFrames
+        }
         DebugLog.mark(
             "Pipeline: video info fps=\(videoInfo.nominalFPS) size=\(Int(videoInfo.frameSize.width))x\(Int(videoInfo.frameSize.height)) totalFrames=\(videoInfo.totalFrames)"
         )
@@ -84,7 +119,6 @@ struct PosePipeline {
         // hands them back in the order they are emitted. With `maxInFlight` 1 it waits for every
         // pose as it is submitted, the sequential baseline.
         var gate = StartEndGate<CroppedFrame>(region: config.regionOfInterest)
-        let poseWorker = PoseWorker(estimator: poseEstimator, decoder: decoder, spec: modelSpec)
         let window = InFlightWindow<FrameTicket, PoseWorker.Output?>(capacity: config.maxInFlight - 1)
 
         /// Emit a frame back from the window; one without an output had no runner box.
@@ -241,13 +275,17 @@ struct PosePipeline {
         }
 
         do {
-            if config.runnerSelection == .wholeTrack {
-                let pass = WholeTrackPass(
-                    config: config, detector: detector, cropWarp: cropWarp, poseWorker: poseWorker,
-                    smoothsCrop: modelSpec.output.kind != .simcc
-                )
-                let whole = try await pass.run(
-                    url: url, prescan: prescanResult, fps: videoInfo.nominalFPS, onFrame: reportProgress
+            if let wholeTrackPass {
+                if case .file = video {
+                    try await VideoFrameReader.forEachFrame(
+                        url: url, in: prescanResult.ranges, times: prescanResult.frameTimes
+                    ) { frame in
+                        if frame.frameIndex % 30 == 0 { reportProgress(frame.frameIndex) }
+                        try await wholeTrackPass.add(frame)
+                    }
+                }
+                let whole = try await wholeTrackPass.finish(
+                    url: url, prescan: prescanResult, fps: videoInfo.nominalFPS, region: config.regionOfInterest
                 )
                 for ms in whole.detectMs { timer.record(.detect, ms: ms) }
                 // Every frame comes out, past the lines too.
@@ -304,6 +342,7 @@ struct PosePipeline {
             // failed or was cancelled: finish the frames still in the worker and emit them, so
             // callers see the same poses, and no prediction runs on past this run.
             for finished in await window.settle() { emit(finished) }
+            await wholeTrackPass?.abandon()
             throw error
         }
 
@@ -369,6 +408,26 @@ struct PosePipeline {
             runReversed: runReversed
         )
         return Output(report: report, perFrame: rows)
+    }
+
+    /// The prescan and the whole-track pass of a video that is still being filmed, part by part.
+    private func follow(
+        _ video: LiveVideo, prescan: LivePrescan, _ pass: WholeTrackPass
+    ) async throws -> PrescanFilter.Result {
+        var prescan = prescan
+        do {
+            while try await video.grow() {
+                for range in try await prescan.look(at: video.url) {
+                    try await VideoFrameReader.forEachFrame(
+                        url: video.url, in: [range], times: prescan.result.frameTimes, pass.add
+                    )
+                }
+            }
+        } catch {
+            await pass.abandon()
+            throw error
+        }
+        return prescan.result
     }
 
     // MARK: - small timing helpers

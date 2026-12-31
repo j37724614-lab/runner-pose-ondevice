@@ -104,6 +104,11 @@ if gate.hasStarted, tracker.isLocked, let last = tracker.lastFrame,
 才知道誰是跑者。所以邊讀邊追蹤畫面上的每一個人，同時先算「到目前為止移動最遠的人」的骨架；看完後由 `RunnerTrackChoice`
 選出跑者，猜錯的影格才重讀。結果和「先追蹤整段、再讀一次算骨架」相同。隔幀找人時，要前後兩次偵測到的是同一批人才內插，否則補偵測。
 
+**邊錄邊算（只有跳遠，`LiveVideo.swift`、`LivePrescan`）：** `RunnerPoseEngine.analyze(live:fps:…)` 在錄影時就開始。相機每秒寫一段
+`.part`，`LiveVideo` 把它接到同一個檔案後面，`VideoFrameReader` 只讀新增的影格；單獨一段不能直接讀，因為 HEVC 每段開頭有 3 幀
+要靠前一段才解得開。S0 改成邊讀邊判斷，最多晚 `prescanBufferSec` 決定要不要一幀，其餘步驟和讀完整影片時是同一份程式，
+結果也相同。手機過熱時，錄影中先不算，停止後再補。
+
 **`pickRunner` 篩選條件（兩者皆需滿足）：**
 1. `confidence >= detectorConf`（0.45）
 2. `box.height >= minBoxHeight`（40 px）

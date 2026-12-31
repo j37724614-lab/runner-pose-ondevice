@@ -22,6 +22,13 @@ class FakeRunnerAnalysisPlatform implements RunnerAnalysisPlatform {
       analyze(request);
 
   @override
+  Future<void> startWhileFilming(
+      LocalAnalysisRequest request, String partsFolder) async {}
+
+  @override
+  Future<void> cancelWhileFilming() async {}
+
+  @override
   Stream<LocalAnalysisEvent> combine(LocalTakeParts take) => events.stream;
 
   @override
@@ -255,7 +262,13 @@ void main() {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final calls = <String, List<Object?>>{};
-    for (final method in ['startCameraAnalysis', 'startCombining', 'dispose']) {
+    for (final method in [
+      'startWhileFilming',
+      'cancelWhileFilming',
+      'startCameraAnalysis',
+      'startCombining',
+      'dispose',
+    ]) {
       final channel = BasicMessageChannel<Object?>(
         'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.$method',
         RunnerAnalysisHostApi.pigeonChannelCodec,
@@ -283,6 +296,29 @@ void main() {
         );
 
     final platform = PigeonRunnerAnalysisPlatform(binaryMessenger: messenger);
+    await platform.startWhileFilming(
+        const LocalAnalysisRequest(
+          requestId: take,
+          analysisKind: 'long_jump',
+          outputDirectoryPath: '',
+          videos: [
+            LocalAnalysisVideo(
+              cameraIndex: 1,
+              path: '',
+              fps: 60,
+              width: 0,
+              height: 0,
+              rotationDegrees: 0,
+            ),
+          ],
+        ),
+        '/tmp/parts');
+    final [filmed, folder] = calls['startWhileFilming']!;
+    expect((filmed! as RunnerAnalysisRequestMessage).requestId, take);
+    expect(folder, '/tmp/parts');
+    await platform.cancelWhileFilming();
+    expect(calls['cancelWhileFilming'], isEmpty);
+
     final part = platform
         .analyzeCamera(const LocalAnalysisRequest(
           requestId: take,

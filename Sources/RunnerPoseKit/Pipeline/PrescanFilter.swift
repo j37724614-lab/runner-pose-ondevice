@@ -55,8 +55,6 @@ struct PrescanFilter {
             "Prescan: metadata fps=\(fps) size=\(Int(naturalSize.width))x\(Int(naturalSize.height)) totalFrames=\(totalFrames)"
         )
 
-        let bufferFrames = Int((config.prescanBufferSec * fps).rounded())
-        let maxGapFrames = Int((config.prescanMaxGapSec * fps).rounded())
         config.progressHandler?(.init(
             stage: .prescan,
             currentFrame: 0,
@@ -102,18 +100,9 @@ struct PrescanFilter {
                     message: "Prescan sampled \(sampled), hits \(hitFrames.count)"
                 ))
             }
-            let dets = try await detector.detect(px, frameSize: frameSize)
-            let qualifying = dets.filter {
-                $0.confidence >= config.detectorConf
-                    && $0.box.height >= config.minBoxHeight
-                    && (config.regionOfInterest?.contains($0.box) ?? true)
-            }
-            if !qualifying.isEmpty { hitFrames.append(frameIdx) }
-            if let region = config.regionOfInterest,
-               let tallest = qualifying.max(by: { $0.box.height < $1.box.height }),
-               let projection = region.projection(tallest.box) {
-                runnerProjections.append((frameIdx, projection))
-            }
+            let seen = try await look(at: px)
+            if seen.isHit { hitFrames.append(frameIdx) }
+            if let projection = seen.projection { runnerProjections.append((frameIdx, projection)) }
             if Task.isCancelled { reader.cancelReading(); throw RunnerPoseError.cancelled }
         }
         if reader.status == .failed {
@@ -122,13 +111,7 @@ struct PrescanFilter {
         }
         reader.cancelReading()
 
-        let ranges = Self.mergeHitFrames(
-            hitFrames,
-            totalFrames: totalFrames,
-            stride: config.prescanStride,
-            bufferFrames: bufferFrames,
-            maxGapFrames: maxGapFrames
-        )
+        let ranges = ranges(around: hitFrames, totalFrames: totalFrames, fps: fps)
         config.progressHandler?(.init(
             stage: .prescan,
             currentFrame: totalFrames,
@@ -146,6 +129,31 @@ struct PrescanFilter {
             elapsed: Date().timeIntervalSince(start),
             runnerProjections: runnerProjections,
             frameTimes: frameTimes
+        )
+    }
+
+    /// Whether someone who may be the runner is on a frame, and with a start/end region how far along the
+    /// track the tallest of them is.
+    func look(at pixelBuffer: CVPixelBuffer) async throws -> (isHit: Bool, projection: Double?) {
+        let frameSize = CGSize(
+            width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer)
+        )
+        let qualifying = try await detector.detect(pixelBuffer, frameSize: frameSize).filter {
+            detector.qualifies($0, config: config)
+        }
+        let tallest = qualifying.max { $0.box.height < $1.box.height }
+        return (!qualifying.isEmpty, tallest.flatMap { config.regionOfInterest?.projection($0.box) })
+    }
+
+    func bufferFrames(fps: Double) -> Int { Int((config.prescanBufferSec * fps).rounded()) }
+
+    func ranges(around hitFrames: [Int], totalFrames: Int, fps: Double) -> [FrameRange] {
+        Self.mergeHitFrames(
+            hitFrames,
+            totalFrames: totalFrames,
+            stride: config.prescanStride,
+            bufferFrames: bufferFrames(fps: fps),
+            maxGapFrames: Int((config.prescanMaxGapSec * fps).rounded())
         )
     }
 

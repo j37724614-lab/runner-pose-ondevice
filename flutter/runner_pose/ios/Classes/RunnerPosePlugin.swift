@@ -15,6 +15,8 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
     private let flutterAPI: RunnerAnalysisFlutterApi
     private var analysisEngine: RunnerAnalysisEngine?
     private var analysisTask: Task<Void, Never>?
+    /// The 2D of the take that is being filmed.
+    private var live: LiveCameraPoses?
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
     private init(binaryMessenger: FlutterBinaryMessenger) {
@@ -38,6 +40,7 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
         request: RunnerAnalysisRequestMessage,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
+        live = nil // it would keep the 2D models until its recording ends
         run(trail: Self.breadcrumbs(for: request), completion: completion) { trail in
             let mapped = try await Self.map(request)
             mapped.notes.forEach { trail?.mark($0) }
@@ -46,14 +49,34 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
         }
     }
 
+    func startWhileFilming(request: RunnerAnalysisRequestMessage, partsFolder: String) throws {
+        guard let requestID = UUID(uuidString: request.requestId) else {
+            throw BridgeError.invalidRequestID(request.requestId)
+        }
+        guard request.analysisKind == "long_jump", request.videos.count == 1, let video = request.videos[0] else {
+            throw BridgeError.invalidVideo("Only one camera of a long jump is analysed while it films.")
+        }
+        live = LiveCameraPoses(
+            requestID: requestID, partsIn: URL(fileURLWithPath: partsFolder, isDirectory: true), fps: video.fps
+        ) { size in
+            try Self.mapCalibration(video.calibration, frameWidth: size.width, frameHeight: size.height)
+        }
+    }
+
+    func cancelWhileFilming() throws {
+        live = nil
+    }
+
     func startCameraAnalysis(
         request: RunnerAnalysisRequestMessage,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
+        let live = live?.requestID == UUID(uuidString: request.requestId) ? live : nil
+        self.live = nil // one of another take would keep the 2D models until its recording ends
         run(trail: Self.breadcrumbs(for: request), completion: completion) { trail in
             let mapped = try await Self.map(request)
             mapped.notes.forEach { trail?.mark($0) }
-            let engine = Self.engine(storingIn: mapped.outputDirectory, trail: trail)
+            let engine = Self.engine(storingIn: mapped.outputDirectory, trail: trail, live: live)
             let parts = mapped.outputDirectory.appendingPathComponent("parts", isDirectory: true)
             return (engine, await engine.analyzeCamera(mapped.request, into: parts))
         }
@@ -116,10 +139,11 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
 
     private static func engine(
         storingIn directory: URL,
-        trail: AnalysisBreadcrumbs?
+        trail: AnalysisBreadcrumbs?,
+        live: LiveCameraPoses? = nil
     ) -> RunnerAnalysisEngine {
         RunnerAnalysisEngine(
-            pose2D: RunnerPose2DAdapter(),
+            pose2D: RunnerPose2DAdapter(live: live),
             pose3D: CoreMLMotionAGFormerPredictor.isBundled ? OnDemandMotionAGFormer3DProcessor() : nil,
             outliner: KeptRunnerSegmenter(),
             storage: LocalAnalysisResultStore(rootURL: directory),
@@ -176,6 +200,7 @@ public final class RunnerPosePlugin: NSObject, FlutterPlugin, RunnerAnalysisHost
     }
 
     func dispose(completion: @escaping (Result<Void, Error>) -> Void) {
+        live = nil
         Task { [weak self] in
             guard let self else {
                 completion(.success(()))

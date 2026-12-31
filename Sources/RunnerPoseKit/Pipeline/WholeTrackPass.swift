@@ -7,113 +7,126 @@ import Foundation
 /// far. With the whole video seen, `RunnerTrackChoice` picks the runner, and only the frames where
 /// someone else was posed are read again. So the result is that of tracking the whole video first and
 /// posing it after, whatever the guesses were.
-struct WholeTrackPass {
-    let config: Config
-    let detector: PersonDetector
-    let cropWarp: CropWarp
-    let poseWorker: PoseWorker
-    /// HRNet's crop follows the runner's box from frame to frame, so it can only be made once the
-    /// runner is known.
-    let smoothsCrop: Bool
-
+///
+/// The frames may come while the video is still being filmed (`LiveVideo`): nothing here depends on
+/// what follows a frame until `finish`.
+final class WholeTrackPass {
     struct Output {
         /// Every frame in order, without a pose where the runner was not found.
         var frames: [(ticket: FrameTicket, value: PoseWorker.Output?)] = []
         var detectMs: [Double] = []
     }
 
-    func run(
+    private let config: Config
+    private let cropWarp: CropWarp
+    private let poseWorker: PoseWorker
+    /// HRNet's crop follows the runner's box from frame to frame, so it can only be made once the
+    /// runner is known.
+    private let smoothsCrop: Bool
+
+    private let people: PeopleTracker
+    private var tracks: RunnerTrackChoice.Tracks = [:]
+    private var tickets: [FrameTicket] = []
+    private var firstSeen: [Int: BBox] = [:]
+    private var poses: [Int: (ticket: FrameTicket, value: PoseWorker.Output)] = [:]
+    private let window: InFlightWindow<FrameTicket, PoseWorker.Output>
+
+    init(config: Config, detector: PersonDetector, cropWarp: CropWarp, poseWorker: PoseWorker, smoothsCrop: Bool) {
+        self.config = config
+        self.cropWarp = cropWarp
+        self.poseWorker = poseWorker
+        self.smoothsCrop = smoothsCrop
+        people = PeopleTracker(config: config, detector: detector)
+        window = InFlightWindow(capacity: config.maxInFlight - 1)
+    }
+
+    /// The next frame of the prescan's ranges.
+    func add(_ frame: DecodedFrame) async throws {
+        try await take(people.add(frame))
+    }
+
+    /// Every frame of `prescan.ranges` was added; `url` is where they can be read again.
+    func finish(
         url: URL,
         prescan: PrescanFilter.Result,
         fps: Double,
-        onFrame: (Int) -> Void
+        region: RunnerRegionOfInterest?
     ) async throws -> Output {
-        let people = PeopleTracker(config: config, detector: detector)
-        var tracks: RunnerTrackChoice.Tracks = [:]
-        var tickets: [FrameTicket] = []
-        var firstSeen: [Int: BBox] = [:]
-        var poses: [Int: (ticket: FrameTicket, value: PoseWorker.Output)] = [:]
-        let window = InFlightWindow<FrameTicket, PoseWorker.Output>(capacity: config.maxInFlight - 1)
+        try await take(people.finish())
+        while let finished = try await window.next() { poses[finished.ticket.frameIndex] = finished }
 
-        func pose(_ frame: DecodedFrame, box: BBox, cropBox: BBox) async throws {
-            let started = DispatchTime.now().uptimeNanoseconds
-            let warp = try cropWarp.makeCrop(from: frame.pixelBuffer, box: cropBox, frameSize: frame.frameSize)
-            let job = PoseWorker.Job(frameIndex: frame.frameIndex, crop: warp.crop, warp: warp.info)
-            let ticket = FrameTicket(
-                frameIndex: frame.frameIndex, timestamp: frame.timestamp, box: box, extrapolated: false,
-                detectMs: 0, warpMs: StageTimer.elapsedMs(since: started)
-            )
-            if let finished = try await window.submit(ticket, { try await poseWorker.pose(job) }) {
-                poses[finished.ticket.frameIndex] = finished
-            }
-        }
-
-        func take(_ settled: [PeopleTracker.Settled]) async throws {
-            for (frame, everyone, extrapolated, detectMs) in settled {
-                tickets.append(FrameTicket(
-                    frameIndex: frame.frameIndex, timestamp: frame.timestamp, box: nil,
-                    extrapolated: extrapolated, detectMs: detectMs, warpMs: 0
+        let choice = RunnerTrackChoice(
+            fps: fps,
+            frameCount: prescan.ranges.reduce(0) { $0 + $1.numFrames },
+            region: region
+        )
+        let boxes = choice.runnerBoxes(in: tracks)
+        let missing = boxes.filter { poses[$0.key]?.ticket.box != $0.value }
+        DebugLog.mark(
+            "Pipeline: whole tracks of \(firstSeen.count) people, the runner on \(boxes.count) frames, "
+                + "\(missing.count) of them to read again"
+        )
+        if !missing.isEmpty {
+            var smoothed = PoseCropBoxTracker()
+            try await VideoFrameReader.forEachFrame(
+                url: url, in: Self.ranges(of: missing.keys.sorted()), times: prescan.frameTimes
+            ) { frame in
+                guard let box = missing[frame.frameIndex] else { return smoothed.reset() }
+                try await pose(frame, box: box, cropBox: !smoothsCrop ? box : smoothed.cropBox(
+                    for: box, frame: frame.frameIndex, frameSize: frame.frameSize,
+                    centerAlpha: config.poseCropCenterAlpha, shrinkRetention: config.poseCropShrinkRetention
                 ))
-                guard !everyone.isEmpty else { continue }
-                tracks[frame.frameIndex] = everyone
-                for person in everyone where firstSeen[person.id] == nil { firstSeen[person.id] = person.box }
-                // The runner is the one who gets furthest; coaches and judges stay where they are.
-                func travelled(_ person: (id: Int, box: BBox)) -> Double {
-                    abs(person.box.centerX - firstSeen[person.id]!.centerX)
-                }
-                if !smoothsCrop, let guess = everyone.max(by: { travelled($0) < travelled($1) }) {
-                    try await pose(frame, box: guess.box, cropBox: guess.box)
-                }
             }
+            while let finished = try await window.next() { poses[finished.ticket.frameIndex] = finished }
         }
 
-        do {
-            try await VideoFrameReader.forEachFrame(url: url, in: prescan.ranges, times: prescan.frameTimes) { frame in
-                if frame.frameIndex % 30 == 0 { onFrame(frame.frameIndex) }
-                try await take(people.add(frame))
-            }
-            try await take(people.finish())
-            while let finished = try await window.next() { poses[finished.ticket.frameIndex] = finished }
+        return Output(
+            frames: tickets.map { ticket in
+                var ticket = ticket
+                ticket.box = boxes[ticket.frameIndex]
+                let pose = ticket.box == nil ? nil : poses[ticket.frameIndex]
+                ticket.warpMs = pose?.ticket.warpMs ?? 0
+                return (ticket, pose?.value)
+            },
+            detectMs: people.detectMs
+        )
+    }
 
-            let choice = RunnerTrackChoice(
-                fps: fps,
-                frameCount: prescan.ranges.reduce(0) { $0 + $1.numFrames },
-                region: config.regionOfInterest
-            )
-            let boxes = choice.runnerBoxes(in: tracks)
-            let missing = boxes.filter { poses[$0.key]?.ticket.box != $0.value }
-            DebugLog.mark(
-                "Pipeline: whole tracks of \(firstSeen.count) people, the runner on \(boxes.count) frames, "
-                    + "\(missing.count) of them to read again"
-            )
-            if !missing.isEmpty {
-                var smoothed = PoseCropBoxTracker()
-                try await VideoFrameReader.forEachFrame(
-                    url: url, in: Self.ranges(of: missing.keys.sorted()), times: prescan.frameTimes
-                ) { frame in
-                    guard let box = missing[frame.frameIndex] else { return smoothed.reset() }
-                    try await pose(frame, box: box, cropBox: !smoothsCrop ? box : smoothed.cropBox(
-                        for: box, frame: frame.frameIndex, frameSize: frame.frameSize,
-                        centerAlpha: config.poseCropCenterAlpha, shrinkRetention: config.poseCropShrinkRetention
-                    ))
-                }
-                while let finished = try await window.next() { poses[finished.ticket.frameIndex] = finished }
-            }
+    /// For a caller that stops early: no prediction may run on past this run.
+    func abandon() async {
+        _ = await window.settle()
+    }
 
-            return Output(
-                frames: tickets.map { ticket in
-                    var ticket = ticket
-                    ticket.box = boxes[ticket.frameIndex]
-                    let pose = ticket.box == nil ? nil : poses[ticket.frameIndex]
-                    ticket.warpMs = pose?.ticket.warpMs ?? 0
-                    return (ticket, pose?.value)
-                },
-                detectMs: people.detectMs
-            )
-        } catch {
-            // No prediction may run on past this run.
-            _ = await window.settle()
-            throw error
+    private func take(_ settled: [PeopleTracker.Settled]) async throws {
+        for (frame, everyone, extrapolated, detectMs) in settled {
+            tickets.append(FrameTicket(
+                frameIndex: frame.frameIndex, timestamp: frame.timestamp, box: nil,
+                extrapolated: extrapolated, detectMs: detectMs, warpMs: 0
+            ))
+            guard !everyone.isEmpty else { continue }
+            tracks[frame.frameIndex] = everyone
+            for person in everyone where firstSeen[person.id] == nil { firstSeen[person.id] = person.box }
+            // The runner is the one who gets furthest; coaches and judges stay where they are.
+            func travelled(_ person: (id: Int, box: BBox)) -> Double {
+                abs(person.box.centerX - firstSeen[person.id]!.centerX)
+            }
+            if !smoothsCrop, let guess = everyone.max(by: { travelled($0) < travelled($1) }) {
+                try await pose(frame, box: guess.box, cropBox: guess.box)
+            }
+        }
+    }
+
+    private func pose(_ frame: DecodedFrame, box: BBox, cropBox: BBox) async throws {
+        let started = DispatchTime.now().uptimeNanoseconds
+        let warp = try cropWarp.makeCrop(from: frame.pixelBuffer, box: cropBox, frameSize: frame.frameSize)
+        let job = PoseWorker.Job(frameIndex: frame.frameIndex, crop: warp.crop, warp: warp.info)
+        let ticket = FrameTicket(
+            frameIndex: frame.frameIndex, timestamp: frame.timestamp, box: box, extrapolated: false,
+            detectMs: 0, warpMs: StageTimer.elapsedMs(since: started)
+        )
+        let worker = poseWorker
+        if let finished = try await window.submit(ticket, { try await worker.pose(job) }) {
+            poses[finished.ticket.frameIndex] = finished
         }
     }
 

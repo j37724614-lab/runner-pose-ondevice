@@ -8,8 +8,9 @@ import UIKit
 
 /// Public entry point (規劃書 §03 對外 API).
 ///
-/// `actor` → one detector + one pose estimator, one run at a time. Within a run the two overlap
-/// (`Config.maxInFlight`); neither is ever called concurrently with itself.
+/// `actor` → one detector + one pose estimator, one run at a time: a run that is started during another
+/// waits for its end. Within a run the two overlap (`Config.maxInFlight`); neither is ever called
+/// concurrently with itself.
 /// `BenchApp` and the `runner_pose` Flutter plugin both consume `poses(for:)`.
 public actor RunnerPoseEngine {
     public private(set) var config: Config
@@ -20,6 +21,8 @@ public actor RunnerPoseEngine {
     private var decoder: any KeypointDecoder
     private var lastReport: BenchReport?
     private var lastPerFrameRows: [PerFrameRow] = []
+    private var isRunning = false
+    private var waitingRuns: [CheckedContinuation<Void, Never>] = []
 
     public init(config: Config = Config()) async throws {
         config.progressHandler?(.init(stage: .initializing, message: "Initializing detector and 2D pose model"))
@@ -83,7 +86,7 @@ public actor RunnerPoseEngine {
             let task = Task {
                 do {
                     try await self.runToCompletion(
-                        video: video,
+                        video: .file(video),
                         conditions: conditions,
                         regionOfInterest: regionOfInterest,
                         runnerSelection: runnerSelection
@@ -101,12 +104,14 @@ public actor RunnerPoseEngine {
 
     /// Actor-isolated pipeline run. `onPose` is called for every frame (Sendable closure).
     private func runToCompletion(
-        video: URL,
+        video: PosePipeline.Video,
         conditions: BenchReport.Conditions,
         regionOfInterest: RunnerRegionOfInterest?,
         runnerSelection: RunnerSelection,
         onPose: @Sendable (RunnerPose) -> Void
     ) async throws {
+        await waitForTurn()
+        defer { giveTurn() }
         var conditions = conditions
         conditions.detectorModel = config.detectorModel.rawValue
         conditions.poseModelID = modelSpec.id
@@ -122,10 +127,22 @@ public actor RunnerPoseEngine {
             config: runConfig, detector: detector, modelSpec: modelSpec, poseEstimator: poseEstimator,
             cropWarp: cropWarp, decoder: decoder
         )
-        let out = try await pipeline.run(url: video, conditions: conditions, onPose: onPose)
+        let out = try await pipeline.run(video, conditions: conditions, onPose: onPose)
         lastReport = out.report
         lastPerFrameRows = out.perFrame
         BenchResultStore.shared.append(out.report, perFrame: out.perFrame)
+    }
+
+    private func waitForTurn() async {
+        if isRunning {
+            await withCheckedContinuation { waitingRuns.append($0) } // `giveTurn` leaves `isRunning` set
+        } else {
+            isRunning = true
+        }
+    }
+
+    private func giveTurn() {
+        if waitingRuns.isEmpty { isRunning = false } else { waitingRuns.removeFirst().resume() }
     }
 
     /// Bundled model resources `config` loads, resolved exactly as the detector
@@ -167,6 +184,30 @@ public actor RunnerPoseEngine {
         return (poses, report)
     }
 
+    /// `analyze` on a video while it is being filmed, at `fps` frames per second, with
+    /// `RunnerSelection.wholeTrack`. The poses come once the recording is over, soon after it when the
+    /// phone keeps up; their timestamps are those of the parts (`frameTimes(of:)` has the recording's).
+    /// `frameCount` is how many frames were filmed.
+    public func analyze(
+        live video: LiveVideo,
+        fps: Double,
+        conditions: BenchReport.Conditions,
+        regionOfInterest: RunnerRegionOfInterest? = nil
+    ) async throws -> (poses: [RunnerPose], report: BenchReport, frameCount: Int) {
+        let poses = PoseCollector()
+        try await runToCompletion(
+            video: .live(video, fps: fps), conditions: conditions, regionOfInterest: regionOfInterest,
+            runnerSelection: .wholeTrack, onPose: poses.add
+        )
+        guard let report = lastReport else { throw RunnerPoseError.cancelled }
+        return (poses.all, report, report.totals.totalVideoFrames)
+    }
+
+    /// When each frame of `video` is shown, in order.
+    public static func frameTimes(of video: URL) async throws -> [CMTime] {
+        try await VideoFrameReader.times(of: video)
+    }
+
     /// Fill in device / OS / build fields the caller usually can't be bothered with.
     public static func baseConditions(
         videoName: String,
@@ -195,4 +236,11 @@ public actor RunnerPoseEngine {
             runIndex: runIndex, warmupRuns: warmupRuns
         )
     }
+}
+
+/// What a run hands out, in order; read after its end.
+private final class PoseCollector: @unchecked Sendable {
+    private(set) var all: [RunnerPose] = []
+
+    func add(_ pose: RunnerPose) { all.append(pose) }
 }

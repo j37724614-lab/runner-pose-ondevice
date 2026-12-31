@@ -7,6 +7,7 @@ struct FrameTimes {
     private var times: [CMTime] = []
 
     var count: Int { times.count }
+    var last: CMTime? { times.last }
 
     mutating func append(_ time: CMTime) { times.append(time) }
 

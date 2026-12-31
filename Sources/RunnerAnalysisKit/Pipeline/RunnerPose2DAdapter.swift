@@ -8,9 +8,12 @@ import RunnerPoseKit
 public actor RunnerPose2DAdapter: Analysis2DProcessing {
     /// Nil: the app's configuration.
     private let config: Config?
+    private let live: LiveCameraPoses?
 
-    public init() {
+    /// `live`: the 2D of the request's only camera, begun while it was filmed.
+    public init(live: LiveCameraPoses? = nil) {
         self.config = nil
+        self.live = live
     }
 
     /// The 2D models and settings the app analyses with. A build without the model's package
@@ -42,6 +45,7 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
 
     public init(config: Config) {
         self.config = config
+        self.live = nil
     }
 
     /// The detector and the 2D model as one analysis left them, for the next one.
@@ -93,6 +97,11 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
         }
     }
 
+    /// The loaded 2D models for `config`.
+    static func engine(for config: Config) async throws -> RunnerPoseEngine {
+        try await models(for: config, preloaded: false).value.engine
+    }
+
     public func process(request: AnalysisRequest) async throws -> Analysis2DResult {
         var config = self.config ?? Self.appConfig()
         if self.config == nil { config.detectorModel = try await Self.detector(for: request) }
@@ -121,6 +130,7 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
             "warm_up_seconds": loaded.warmUpSeconds,
             "fingerprint_seconds": loaded.fingerprintSeconds,
         ]
+        var liveRun: [String: Any]?
         var frames: [Pose2DFrame] = []
         var reports: [Any] = []
         var perFrameLines = ["camera_index," + PerFrameRow.csvHeader]
@@ -137,13 +147,23 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
                 videoName: videoURL.lastPathComponent,
                 implementationVariant: "runner-analysis-kit-camera-\(camera.cameraIndex)"
             )
-            let output = try await engine.analyze(
-                videoURL,
-                conditions: conditions,
-                regionOfInterest: Self.regionOfInterest(from: camera.calibration),
-                // The pit camera has no lines, and the runway camera shows the landing past its own.
-                runnerSelection: request.analysisKind == .longJump ? .wholeTrack : .fromStartLine
-            )
+            let started = Date()
+            let output: (poses: [RunnerPose], report: BenchReport)
+            let rows: [PerFrameRow]
+            if let found = try await foundLive(camera, of: request, detector: config.detectorModel) {
+                output = (found.poses, found.report)
+                rows = found.rows
+                liveRun = ["parts": found.partCount, "seconds_after_recording": found.secondsAfterRecording]
+            } else {
+                output = try await engine.analyze(
+                    videoURL,
+                    conditions: conditions,
+                    regionOfInterest: Self.regionOfInterest(from: camera.calibration),
+                    // The pit camera has no lines, and the runway camera shows the landing past its own.
+                    runnerSelection: request.analysisKind == .longJump ? .wholeTrack : .fromStartLine
+                )
+                rows = await engine.lastRunPerFrameRows()
+            }
             if output.report.runReversed == true {
                 reversedCameraIndices.insert(camera.cameraIndex)
                 AnalysisBreadcrumbs.mark(
@@ -156,8 +176,8 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
             frames.append(contentsOf: output.poses.map {
                 Self.contractFrame($0, cameraIndex: camera.cameraIndex)
             })
-            durationSeconds += output.report.totals.wallClockSeconds
-            let rows = await engine.lastRunPerFrameRows()
+            // not the report's: of a live run that has the whole recording in it
+            durationSeconds += Date().timeIntervalSince(started)
             perFrameLines.append(contentsOf: rows.map {
                 "\(camera.cameraIndex)," + $0.csvLine
             })
@@ -186,8 +206,10 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
         } else {
             overlayURL = nil
         }
+        var diagnosed: [String: Any] = ["camera_reports": reports, "model_setup": modelSetup]
+        diagnosed["live"] = liveRun
         let diagnostics = try? JSONSerialization.data(
-            withJSONObject: ["camera_reports": reports, "model_setup": modelSetup],
+            withJSONObject: diagnosed,
             options: [.prettyPrinted, .sortedKeys]
         )
         return Analysis2DResult(
@@ -201,6 +223,26 @@ public actor RunnerPose2DAdapter: Analysis2DProcessing {
             legIdentityKalmanEnabled: spec.legIdentityKalmanEnabled,
             reversedCameraIndices: reversedCameraIndices
         )
+    }
+
+    /// What was found while `camera` filmed; nil when there is nothing, or nothing that can be used.
+    func foundLive(
+        _ camera: AnalysisCamera, of request: AnalysisRequest, detector: DetectorModel
+    ) async throws -> LiveCameraPoses.Found? {
+        guard let live, live.requestID == request.requestID, request.analysisKind == .longJump,
+              request.cameras.count == 1 else { return nil }
+        do {
+            let found = try await live.poses(for: camera, detector: detector)
+            AnalysisBreadcrumbs.mark(
+                "2D found while filming: \(found.frameCount) frames in \(found.partCount) parts, done "
+                    + String(format: "%.2f s after the last part", found.secondsAfterRecording)
+            )
+            return found
+        } catch {
+            try Task.checkCancellation()
+            AnalysisBreadcrumbs.mark("2D while filming cannot be used, the whole video is analysed: \(error)")
+            return nil
+        }
     }
 
     /// Everything in `config` that goes into building the models: the configuration without

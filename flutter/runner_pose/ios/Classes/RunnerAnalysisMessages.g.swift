@@ -438,6 +438,13 @@ protocol RunnerAnalysisHostApi {
   /// entry, with its index in the take). The completed event's bundlePath is a
   /// file for the phone that combines the take.
   func startCameraAnalysis(request: RunnerAnalysisRequestMessage, completion: @escaping (Result<Void, Error>) -> Void)
+  /// Begins the 2D of a long jump's camera while it films, on the parts of the
+  /// video that come into [partsFolder]. [request] is the one of the
+  /// startCameraAnalysis that follows, except for the video's path; its
+  /// requestId is what the two have in common.
+  func startWhileFilming(request: RunnerAnalysisRequestMessage, partsFolder: String) throws
+  /// Stops it, when the take is not going to be analysed.
+  func cancelWhileFilming() throws
   /// The rest of the analysis, on every camera's file of take [requestId]. The
   /// completed event's bundlePath is a result bundle, as from startAnalysis.
   func startCombining(requestId: String, partPaths: [String?], cameraCount: Int64, completion: @escaping (Result<Void, Error>) -> Void)
@@ -491,6 +498,40 @@ class RunnerAnalysisHostApiSetup {
       }
     } else {
       startCameraAnalysisChannel.setMessageHandler(nil)
+    }
+    /// Begins the 2D of a long jump's camera while it films, on the parts of the
+    /// video that come into [partsFolder]. [request] is the one of the
+    /// startCameraAnalysis that follows, except for the video's path; its
+    /// requestId is what the two have in common.
+    let startWhileFilmingChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.startWhileFilming\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      startWhileFilmingChannel.setMessageHandler { message, reply in
+        let args = message as! [Any?]
+        let requestArg = args[0] as! RunnerAnalysisRequestMessage
+        let partsFolderArg = args[1] as! String
+        do {
+          try api.startWhileFilming(request: requestArg, partsFolder: partsFolderArg)
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      startWhileFilmingChannel.setMessageHandler(nil)
+    }
+    /// Stops it, when the take is not going to be analysed.
+    let cancelWhileFilmingChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.cancelWhileFilming\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      cancelWhileFilmingChannel.setMessageHandler { _, reply in
+        do {
+          try api.cancelWhileFilming()
+          reply(wrapResult(nil))
+        } catch {
+          reply(wrapError(error))
+        }
+      }
+    } else {
+      cancelWhileFilmingChannel.setMessageHandler(nil)
     }
     /// The rest of the analysis, on every camera's file of take [requestId]. The
     /// completed event's bundlePath is a result bundle, as from startAnalysis.

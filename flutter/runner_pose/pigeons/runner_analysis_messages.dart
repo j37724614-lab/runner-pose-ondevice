@@ -178,6 +178,16 @@ abstract class RunnerAnalysisHostApi {
   @async
   void startCameraAnalysis(RunnerAnalysisRequestMessage request);
 
+  /// Begins the 2D of a long jump's camera while it films, on the parts of the
+  /// video that come into [partsFolder]. [request] is the one of the
+  /// startCameraAnalysis that follows, except for the video's path; its
+  /// requestId is what the two have in common.
+  void startWhileFilming(
+      RunnerAnalysisRequestMessage request, String partsFolder);
+
+  /// Stops it, when the take is not going to be analysed.
+  void cancelWhileFilming();
+
   /// The rest of the analysis, on every camera's file of take [requestId]. The
   /// completed event's bundlePath is a result bundle, as from startAnalysis.
   @async

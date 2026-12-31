@@ -184,6 +184,8 @@ class LocalTakeParts {
 abstract interface class RunnerAnalysisPlatform {
   Stream<LocalAnalysisEvent> analyze(LocalAnalysisRequest request);
   Stream<LocalAnalysisEvent> analyzeCamera(LocalAnalysisRequest request);
+  Future<void> startWhileFilming(LocalAnalysisRequest request, String partsFolder);
+  Future<void> cancelWhileFilming();
   Stream<LocalAnalysisEvent> combine(LocalTakeParts take);
   Future<void> cancel();
   Future<void> dispose();
@@ -203,6 +205,18 @@ class RunnerAnalysis {
   /// bundlePath is a file to give to the phone that calls [combine].
   Stream<LocalAnalysisEvent> analyzeCamera(LocalAnalysisRequest request) =>
       _platform.analyzeCamera(request);
+
+  /// Begins [analyzeCamera] of a long jump while the video is being filmed, so
+  /// that little is left to do when it stops. [request] is the one that will
+  /// follow, with an empty video path; the camera puts the parts of the video
+  /// into [partsFolder], which is removed at the end. When this fails,
+  /// [analyzeCamera] analyses the finished video as if it had not begun.
+  Future<void> startWhileFilming(
+          LocalAnalysisRequest request, String partsFolder) =>
+      _platform.startWhileFilming(request, partsFolder);
+
+  /// For a take that will not be analysed.
+  Future<void> cancelWhileFilming() => _platform.cancelWhileFilming();
 
   /// Finishes a take from every camera's file; the completed event's bundlePath
   /// is a result bundle, the one [analyze] makes when one phone has all videos.
@@ -240,6 +254,14 @@ class PigeonRunnerAnalysisPlatform
   @override
   Stream<LocalAnalysisEvent> analyzeCamera(LocalAnalysisRequest request) =>
       _run(() => _hostApi.startCameraAnalysis(_requestMessage(request)));
+
+  @override
+  Future<void> startWhileFilming(
+          LocalAnalysisRequest request, String partsFolder) =>
+      _hostApi.startWhileFilming(_requestMessage(request), partsFolder);
+
+  @override
+  Future<void> cancelWhileFilming() => _hostApi.cancelWhileFilming();
 
   @override
   Stream<LocalAnalysisEvent> combine(LocalTakeParts take) =>

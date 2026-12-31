@@ -512,6 +512,55 @@ class RunnerAnalysisHostApi {
     }
   }
 
+  /// Begins the 2D of a long jump's camera while it films, on the parts of the
+  /// video that come into [partsFolder]. [request] is the one of the
+  /// startCameraAnalysis that follows, except for the video's path; its
+  /// requestId is what the two have in common.
+  Future<void> startWhileFilming(RunnerAnalysisRequestMessage request, String partsFolder) async {
+    final String __pigeon_channelName = 'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.startWhileFilming$__pigeon_messageChannelSuffix';
+    final BasicMessageChannel<Object?> __pigeon_channel = BasicMessageChannel<Object?>(
+      __pigeon_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: __pigeon_binaryMessenger,
+    );
+    final List<Object?>? __pigeon_replyList =
+        await __pigeon_channel.send(<Object?>[request, partsFolder]) as List<Object?>?;
+    if (__pigeon_replyList == null) {
+      throw _createConnectionError(__pigeon_channelName);
+    } else if (__pigeon_replyList.length > 1) {
+      throw PlatformException(
+        code: __pigeon_replyList[0]! as String,
+        message: __pigeon_replyList[1] as String?,
+        details: __pigeon_replyList[2],
+      );
+    } else {
+      return;
+    }
+  }
+
+  /// Stops it, when the take is not going to be analysed.
+  Future<void> cancelWhileFilming() async {
+    final String __pigeon_channelName = 'dev.flutter.pigeon.runner_pose.RunnerAnalysisHostApi.cancelWhileFilming$__pigeon_messageChannelSuffix';
+    final BasicMessageChannel<Object?> __pigeon_channel = BasicMessageChannel<Object?>(
+      __pigeon_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: __pigeon_binaryMessenger,
+    );
+    final List<Object?>? __pigeon_replyList =
+        await __pigeon_channel.send(null) as List<Object?>?;
+    if (__pigeon_replyList == null) {
+      throw _createConnectionError(__pigeon_channelName);
+    } else if (__pigeon_replyList.length > 1) {
+      throw PlatformException(
+        code: __pigeon_replyList[0]! as String,
+        message: __pigeon_replyList[1] as String?,
+        details: __pigeon_replyList[2],
+      );
+    } else {
+      return;
+    }
+  }
+
   /// The rest of the analysis, on every camera's file of take [requestId]. The
   /// completed event's bundlePath is a result bundle, as from startAnalysis.
   Future<void> startCombining(String requestId, List<String?> partPaths, int cameraCount) async {
