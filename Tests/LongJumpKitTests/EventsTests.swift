@@ -33,6 +33,9 @@ final class EventsTests: XCTestCase {
         XCTAssertEqual(v["max_after_flight_s"]?.fixtureDouble, r.maxAfterFlightS, c)
         XCTAssertEqual(v["max_fall_left_heights"]?.fixtureDouble, r.maxFallLeftHeights, c)
         XCTAssertEqual(v["fall_left_s"]?.fixtureDouble, r.fallLeftS, c)
+        XCTAssertEqual(
+            v["max_first_foot_fall_left_heights"]?.fixtureDouble, r.maxFirstFootFallLeftHeights, c)
+        XCTAssertEqual(v["min_first_foot_frames_earlier"]?.intValue, r.minFirstFootFramesEarlier, c)
     }
 
     private func checkTrimRule(_ v: JSONValue, _ c: String) {
@@ -98,6 +101,13 @@ final class EventsTests: XCTestCase {
                 boxHeights: try call.arg("box_heights").doubles, fps: try XCTUnwrap(call.arg("fps").fixtureDouble))
             XCTAssertEqual(got, call.result.intValue, c.name)
         }
+        try replay("first_foot_landing") { c, call in
+            checkSandRule(try call.arg("rule"), c.name)
+            let got = JumpEventDetection.firstFootLanding(
+                try c.track(call.arg("track")), landing: try XCTUnwrap(call.arg("landing").intValue),
+                flight: try XCTUnwrap(call.arg("flight").range))
+            XCTAssertEqual(got, call.result.intValue, c.name)
+        }
         try replay("review_sand_landing") { c, call in
             checkSandRule(try call.arg("rule"), c.name)
             let got = JumpEventDetection.reviewSandLanding(
@@ -120,6 +130,38 @@ final class EventsTests: XCTestCase {
             bottomY: bottomY, flight: 0..<25, boxHeights: [Double](repeating: 120, count: bottomY.count),
             fps: 59.684)
         XCTAssertEqual(landing.map { 148 + $0 }, 179)
+    }
+
+    /// A jump to the left whose box bottom stops at 90, with one foot down four frames before that: the
+    /// landing is that foot's when it is the board-side one (the same synthetic jump as the server's
+    /// tests/test_longjump_analysis.py).
+    func testLandingIsTheBoardSideFootOnlyWhenItIsDownFirst() {
+        func landing(firstFootDx: Double, framesEarlier: Int) -> Int {
+            let bottomY = (0..<150).map { frame -> Double in
+                if frame >= 50 && frame <= 70 { return 700 - 5 * Double(frame - 50) }
+                if frame > 70 && frame <= 90 { return 600 + 5 * Double(frame - 70) }
+                return 700
+            }
+            let ground = bottomY[90 - framesEarlier]
+            let joints = ["hip", "heel", "big_toe", "small_toe"]
+            let names = ["left", "right"].flatMap { side in joints.map { "\(side)_\($0)" } }
+            let points = bottomY.enumerated().map { frame, y -> [SIMD2<Double>] in
+                let hipX = 1500 - 5 * Double(frame)
+                let firstY = frame > 70 ? min(y, ground) : y
+                return [(firstFootDx, firstY), (-firstFootDx, y)].flatMap { dx, footY in
+                    joints.map { $0 == "hip" ? SIMD2(hipX, 600) : SIMD2(hipX + dx, footY) }
+                }
+            }
+            let track = PoseTrack(
+                frames: Array(0..<150), timestamps: (0..<150).map { Double($0) / 60 }, jointsXY: points,
+                jointScores: Array(repeating: Array(repeating: 1, count: names.count), count: 150),
+                jointIndex: Dictionary(uniqueKeysWithValues: zip(names, names.indices)),
+                boxes: bottomY.map { SIMD4(950, $0 - 100, 1050, $0) })
+            return JumpEventDetection.firstFootLanding(track, landing: 91, flight: 53..<87)
+        }
+        XCTAssertEqual(landing(firstFootDx: 20, framesEarlier: 4), 86)
+        XCTAssertEqual(landing(firstFootDx: 20, framesEarlier: 0), 91)
+        XCTAssertEqual(landing(firstFootDx: -20, framesEarlier: 4), 91)
     }
 
     func testBoardContactFromSpeed() throws {

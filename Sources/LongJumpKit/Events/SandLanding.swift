@@ -52,6 +52,40 @@ extension JumpEventDetection {
         return first + peak + 2
     }
 
+    /// The landing found from the box bottom, moved back to where the board-side foot stopped falling
+    /// when that is clearly earlier (detection.first_foot_landing).
+    public static func firstFootLanding(
+        _ track: PoseTrack, landing: Int, flight: Range<Int>, rule: SandLandingRule = SandLandingRule()
+    ) -> Int {
+        let footY = NP.medianFilterNearest(boardSideFootY(track), size: rule.decelerationSmoothing)
+        let bodyHeight = NP.nanMedian(pySlice(track.boxHeights, flight.lowerBound, flight.upperBound))
+        let maxFallLeft = rule.maxFirstFootFallLeftHeights * bodyHeight
+        let ahead = Swift.max(1, PyRound.toInt(rule.fallLeftS * track.fps))
+        var first = landing
+        while first > Swift.max(flight.lowerBound, landing - ahead) {
+            let before = first - 1
+            let lowest = pySlice(footY, before, before + ahead + 1).max() ?? .nan
+            guard lowest - footY[before] <= maxFallLeft else { break }
+            first = before
+        }
+        return landing - first >= rule.minFirstFootFramesEarlier ? first : landing
+    }
+
+    /// Largest y (heel or toe centre) of the foot nearer the board, per frame
+    /// (detection._board_side_foot_y).
+    static func boardSideFootY(_ track: PoseTrack) -> [Double] {
+        let awayFromPit: Double = track.pitSide() == .left ? 1 : -1
+        let feet = [Side.left, .right].map { side -> [(nearness: Double, y: Double)] in
+            let heel = track.jointXY("\(side.rawValue)_heel")
+            let heelX = NP.fillNaN(heel.map(\.x))
+            let heelY = NP.fillNaN(heel.map(\.y))
+            return track.toeCenters(side).enumerated().map { index, toe in
+                (awayFromPit * (heelX[index] + toe.x), Swift.max(heelY[index], toe.y))
+            }
+        }
+        return zip(feet[0], feet[1]).map { $0.nearness >= $1.nearness ? $0.y : $1.y }
+    }
+
     /// Reasons to check the landing by hand (detection.review_sand_landing).
     public static func reviewSandLanding(
         _ sandIndex: Int?, flight: Range<Int>, fps: Double, rule: SandLandingRule = SandLandingRule()

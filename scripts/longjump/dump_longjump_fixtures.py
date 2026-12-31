@@ -86,6 +86,7 @@ RECORDED = {
         "find_flight",
         "flight_apex",
         "find_sand_landing",
+        "first_foot_landing",
         "review_sand_landing",
         "_support_run_from_speed",
         "_adaptive_board_contact_from_speed",
