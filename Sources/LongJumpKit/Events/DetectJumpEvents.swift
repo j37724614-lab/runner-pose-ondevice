@@ -18,7 +18,7 @@ extension JumpEventDetection {
         }
         let bottomY = track.bottomY
         let sandIndex = findSandLanding(bottomY: bottomY, flight: flight, boxHeights: track.boxHeights, fps: track.fps)
-            .map { firstFootLanding(track, landing: $0, flight: flight) }
+            .map { boardSideFootLanding(track, landing: $0, flight: flight) }
         func frame(_ index: Int?) -> Int? { index.map { track.frames[$0] } }
         return JumpEvents(
             flightStart: track.frames[flight.lowerBound],

@@ -27,8 +27,8 @@ public struct SandLandingRule: Sendable, Equatable {
     public var maxAfterFlightS = 0.25
     public var maxFallLeftHeights = 0.08
     public var fallLeftS = 0.1
-    public var maxFirstFootFallLeftHeights = 0.03
-    public var minFirstFootFramesEarlier = 2
+    public var maxBoardSideFootFallLeftHeights = 0.03
+    public var minBoardSideFootFramesEarlier = 2
     public init() {}
 }
 

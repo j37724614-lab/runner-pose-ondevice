@@ -53,37 +53,37 @@ extension JumpEventDetection {
     }
 
     /// The landing found from the box bottom, moved back to where the board-side foot stopped falling
-    /// when that is clearly earlier (detection.first_foot_landing).
-    public static func firstFootLanding(
+    /// when that is clearly earlier (detection.board_side_foot_landing).
+    public static func boardSideFootLanding(
         _ track: PoseTrack, landing: Int, flight: Range<Int>, rule: SandLandingRule = SandLandingRule()
     ) -> Int {
-        let footY = NP.medianFilterNearest(boardSideFootY(track), size: rule.decelerationSmoothing)
+        let footY = NP.medianFilterNearest(
+            boardSideFootY(track, landing: landing), size: rule.decelerationSmoothing)
         let bodyHeight = NP.nanMedian(pySlice(track.boxHeights, flight.lowerBound, flight.upperBound))
-        let maxFallLeft = rule.maxFirstFootFallLeftHeights * bodyHeight
+        let maxFallLeft = rule.maxBoardSideFootFallLeftHeights * bodyHeight
         let ahead = Swift.max(1, PyRound.toInt(rule.fallLeftS * track.fps))
-        var first = landing
-        while first > Swift.max(flight.lowerBound, landing - ahead) {
-            let before = first - 1
+        var stopped = landing
+        while stopped > Swift.max(flight.lowerBound, landing - ahead) {
+            let before = stopped - 1
             let lowest = pySlice(footY, before, before + ahead + 1).max() ?? .nan
             guard lowest - footY[before] <= maxFallLeft else { break }
-            first = before
+            stopped = before
         }
-        return landing - first >= rule.minFirstFootFramesEarlier ? first : landing
+        return landing - stopped >= rule.minBoardSideFootFramesEarlier ? stopped : landing
     }
 
-    /// Largest y (heel or toe centre) of the foot nearer the board, per frame
+    /// Largest y (heel or toe centre) per frame of the foot that is nearer the board at the landing
     /// (detection._board_side_foot_y).
-    static func boardSideFootY(_ track: PoseTrack) -> [Double] {
+    static func boardSideFootY(_ track: PoseTrack, landing: Int) -> [Double] {
         let awayFromPit: Double = track.pitSide() == .left ? 1 : -1
-        let feet = [Side.left, .right].map { side -> [(nearness: Double, y: Double)] in
+        let feet = [Side.left, .right].map { side -> (nearness: Double, y: [Double]) in
             let heel = track.jointXY("\(side.rawValue)_heel")
             let heelX = NP.fillNaN(heel.map(\.x))
             let heelY = NP.fillNaN(heel.map(\.y))
-            return track.toeCenters(side).enumerated().map { index, toe in
-                (awayFromPit * (heelX[index] + toe.x), Swift.max(heelY[index], toe.y))
-            }
+            let toes = track.toeCenters(side)
+            return (awayFromPit * (heelX[landing] + toes[landing].x), zip(heelY, toes).map { Swift.max($0, $1.y) })
         }
-        return zip(feet[0], feet[1]).map { $0.nearness >= $1.nearness ? $0.y : $1.y }
+        return feet[0].nearness >= feet[1].nearness ? feet[0].y : feet[1].y
     }
 
     /// Reasons to check the landing by hand (detection.review_sand_landing).
